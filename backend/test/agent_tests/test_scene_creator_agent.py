@@ -12,6 +12,10 @@ from agents import Agent
 from gaia.models.scene_info import SceneInfo
 
 
+# Test prompt content for mocking
+TEST_SCENE_CREATOR_PROMPT = """You are a Scene Creator. Create a vivid and engaging scene for a D&D campaign."""
+
+
 @pytest.fixture(autouse=True)
 def scene_storage_env(tmp_path, monkeypatch):
     """Ensure scene storage environment variables exist for tests."""
@@ -19,14 +23,25 @@ def scene_storage_env(tmp_path, monkeypatch):
     monkeypatch.setenv("ENVIRONMENT_NAME", "test")
     yield
 
+
+@pytest.fixture
+def mock_prompt_loading():
+    """Mock the prompt loading to avoid DB dependency."""
+    with patch('gaia_private.prompts.prompt_cache_mixin.load_prompt_text') as mock:
+        async def mock_loader(agent_type, prompt_key, fallback, logger, log_name, **kwargs):
+            return TEST_SCENE_CREATOR_PROMPT
+        mock.side_effect = mock_loader
+        yield mock
+
+
 class TestSceneCreatorHooksIntegration:
     """Test SceneCreator agent hooks integration - verify hooks are configured and called."""
-    
+
     @pytest.fixture
     def scene_creator_agent(self):
         """Create SceneCreator agent instance."""
         return SceneCreatorAgent()
-    
+
     @pytest.fixture
     def mock_hooks(self):
         """Create mock hooks for testing."""
@@ -35,8 +50,10 @@ class TestSceneCreatorHooksIntegration:
         hooks.scene_data = None
         return hooks
 
-    def test_agent_configured_with_hooks(self, scene_creator_agent):
+    @pytest.mark.asyncio
+    async def test_agent_configured_with_hooks(self, scene_creator_agent, mock_prompt_loading):
         """Test that the SceneCreator agent is configured with hooks."""
+        await scene_creator_agent.ensure_prompt_loaded()
         agent = scene_creator_agent.as_openai_agent()
 
         # Verify hooks are configured
@@ -50,10 +67,12 @@ class TestSceneCreatorHooksIntegration:
         # Verify scene_data attribute exists (for campaign_runner to retrieve)
         assert hasattr(agent.hooks, 'scene_data')
 
-    def test_hooks_scene_data_storage(self, scene_creator_agent):
+    @pytest.mark.asyncio
+    async def test_hooks_scene_data_storage(self, mock_prompt_loading):
         """Test that hooks store scene data for campaign_runner retrieval."""
         # Create agent
         agent_instance = SceneCreatorAgent(campaign_id="test-campaign")
+        await agent_instance.ensure_prompt_loaded()
         agent = agent_instance.as_openai_agent()
 
         # Verify hooks have scene_data attribute
@@ -63,12 +82,12 @@ class TestSceneCreatorHooksIntegration:
 
 class TestSceneCreatorAgentIntegration:
     """Test SceneCreator agent integration with hooks."""
-    
+
     @pytest.fixture
     def scene_creator_agent(self):
         """Create SceneCreator agent instance."""
         return SceneCreatorAgent()
-    
+
     @pytest.fixture
     def mock_hooks(self):
         """Create mock hooks for testing."""
@@ -77,14 +96,18 @@ class TestSceneCreatorAgentIntegration:
         hooks.scene_data = None
         return hooks
 
-    def test_agent_has_hooks_configured(self, scene_creator_agent):
+    @pytest.mark.asyncio
+    async def test_agent_has_hooks_configured(self, scene_creator_agent, mock_prompt_loading):
         """Test that the agent has hooks configured."""
+        await scene_creator_agent.ensure_prompt_loaded()
         agent = scene_creator_agent.as_openai_agent()
         assert hasattr(agent, 'hooks')
         assert isinstance(agent.hooks, SceneCreatorHooks)
 
-    def test_agent_configuration_completeness(self, scene_creator_agent):
+    @pytest.mark.asyncio
+    async def test_agent_configuration_completeness(self, scene_creator_agent, mock_prompt_loading):
         """Test that the agent has all required configurations."""
+        await scene_creator_agent.ensure_prompt_loaded()
         agent = scene_creator_agent.as_openai_agent()
 
         # Check required attributes
@@ -100,31 +123,36 @@ class TestSceneCreatorAgentIntegration:
         # Check that tools are properly configured (should be empty for scene creator)
         assert isinstance(agent.tools, list)
         assert len(agent.tools) == 0
-    
-    def test_agent_tools_configured(self, scene_creator_agent):
+
+    @pytest.mark.asyncio
+    async def test_agent_tools_configured(self, scene_creator_agent, mock_prompt_loading):
         """Test that the agent has the expected tools configured."""
+        await scene_creator_agent.ensure_prompt_loaded()
         agent = scene_creator_agent.as_openai_agent()
-        
+
         # Check that tools are configured (should be empty for scene creator)
         assert hasattr(agent, 'tools')
         assert isinstance(agent.tools, list)
         assert len(agent.tools) == 0  # SceneCreator has no tools
-    
-    def test_agent_model_settings_configured(self, scene_creator_agent):
+
+    @pytest.mark.asyncio
+    async def test_agent_model_settings_configured(self, scene_creator_agent, mock_prompt_loading):
         """Test that the agent has proper model settings configured."""
+        await scene_creator_agent.ensure_prompt_loaded()
         agent = scene_creator_agent.as_openai_agent()
-        
+
         # Check that model settings are configured
         assert hasattr(agent, 'model_settings')
         assert agent.model_settings is not None
-        
+
         # Check specific settings
         assert hasattr(agent.model_settings, 'temperature')
 
         # Verify temperature is set to a reasonable value
         assert 0.0 <= agent.model_settings.temperature <= 1.0
-    
-    def test_agent_campaign_id_parameter(self, scene_creator_agent):
+
+    @pytest.mark.asyncio
+    async def test_agent_campaign_id_parameter(self, mock_prompt_loading):
         """Test that the agent accepts campaign_id parameter."""
         # Test with default campaign_id
         agent_instance = SceneCreatorAgent()
@@ -135,15 +163,16 @@ class TestSceneCreatorAgentIntegration:
         assert agent_instance.campaign_id == "custom-campaign"
 
         # Verify hooks have scene_data attribute for campaign_runner
+        await agent_instance.ensure_prompt_loaded()
         agent = agent_instance.as_openai_agent()
         assert hasattr(agent.hooks, 'scene_data')
-    
+
     def test_agent_name_and_description(self, scene_creator_agent):
         """Test that the agent has correct name and description."""
         agent_instance = scene_creator_agent
         assert agent_instance.name == "Scene Creator"
         assert agent_instance.description == "Creates a scene for a D&D campaign"
-    
+
     def test_agent_model_default(self, scene_creator_agent):
         """Test that the agent has a valid model configured."""
         agent_instance = scene_creator_agent
@@ -152,18 +181,23 @@ class TestSceneCreatorAgentIntegration:
         assert isinstance(agent_instance.model, str)
         # Check that model is valid (exists in ModelName enum)
         assert ModelName.from_string(agent_instance.model) is not None
-    
-    def test_agent_system_prompt(self, scene_creator_agent):
-        """Test that the agent has a system prompt configured."""
-        agent_instance = scene_creator_agent
-        assert hasattr(agent_instance, 'system_prompt')
-        assert isinstance(agent_instance.system_prompt, str)
-        assert len(agent_instance.system_prompt) > 0
-    
+
     @pytest.mark.asyncio
-    async def test_hooks_scene_data_preparation(self, scene_creator_agent):
+    async def test_agent_instructions_loaded(self, scene_creator_agent, mock_prompt_loading):
+        """Test that the agent loads instructions from DB via PromptCacheMixin."""
+        await scene_creator_agent.ensure_prompt_loaded()
+        agent = scene_creator_agent.as_openai_agent()
+
+        # Check instructions are set (actual content tested in integration tests)
+        assert hasattr(agent, 'instructions')
+        assert isinstance(agent.instructions, str)
+        assert len(agent.instructions) > 0
+
+    @pytest.mark.asyncio
+    async def test_hooks_scene_data_preparation(self, scene_creator_agent, mock_prompt_loading):
         """Test that hooks properly prepare scene data for campaign_runner."""
         # Create agent with real hooks
+        await scene_creator_agent.ensure_prompt_loaded()
         agent = scene_creator_agent.as_openai_agent()
 
         context = {"test": "context"}
@@ -180,11 +214,12 @@ class TestSceneCreatorAgentIntegration:
         assert isinstance(agent.hooks.scene_data, SceneInfo)
         assert agent.hooks.scene_data.description == "Test scene output"
         assert agent.hooks.scene_data.metadata["raw_output"] == "Test scene output"
-    
+
     @pytest.mark.asyncio
-    async def test_hooks_scene_data_with_pydantic_model(self, scene_creator_agent):
+    async def test_hooks_scene_data_with_pydantic_model(self, scene_creator_agent, mock_prompt_loading):
         """Test that hooks properly prepare scene data when output is a Pydantic model."""
         # Create agent with real hooks
+        await scene_creator_agent.ensure_prompt_loaded()
         agent = scene_creator_agent.as_openai_agent()
 
         mock_output = Mock()
@@ -205,11 +240,12 @@ class TestSceneCreatorAgentIntegration:
             "narrative": "Test narrative",
             "characters": "Test characters"
         }
-    
+
     @pytest.mark.asyncio
-    async def test_hooks_error_handling(self, scene_creator_agent):
+    async def test_hooks_error_handling(self, scene_creator_agent, mock_prompt_loading):
         """Test that hooks handle errors gracefully when preparing scene data."""
         # Create agent with real hooks
+        await scene_creator_agent.ensure_prompt_loaded()
         agent = scene_creator_agent.as_openai_agent()
 
         # Mock logging to capture error messages

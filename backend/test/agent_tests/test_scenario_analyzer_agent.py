@@ -12,29 +12,46 @@ from gaia.engine.game_configuration import GAME_CONFIGS, GameStyle, GameConfigur
 from gaia.infra.llm.model_manager import ModelName
 from agents import Agent
 
+# Test prompt content for mocking
+TEST_SCENARIO_ANALYZER_PROMPT = """You are a Scenario Analyzer. Analyze the player's input to determine
+complexity and the best approach. Return JSON with the analysis results."""
+
+
+@pytest.fixture
+def mock_prompt_loading():
+    """Mock the prompt loading to avoid DB dependency."""
+    with patch('gaia_private.prompts.prompt_cache_mixin.load_prompt_text') as mock:
+        async def mock_loader(agent_type, prompt_key, fallback, logger, log_name, **kwargs):
+            return TEST_SCENARIO_ANALYZER_PROMPT
+        mock.side_effect = mock_loader
+        yield mock
+
+
 class TestScenarioAnalyzerHooksIntegration:
     """Test ScenarioAnalyzer agent hooks integration - verify hooks are configured and called."""
-    
+
     @pytest.fixture
     def scenario_analyzer_agent(self):
         """Create ScenarioAnalyzer agent instance."""
         return ScenarioAnalyzerAgent()
-    
+
     @pytest.fixture
     def mock_hooks(self):
         """Create mock hooks for testing."""
         hooks = Mock(spec=ScenarioAnalyzerHooks)
         hooks.on_end = AsyncMock()
         return hooks
-    
-    def test_agent_configured_with_hooks(self, scenario_analyzer_agent):
+
+    @pytest.mark.asyncio
+    async def test_agent_configured_with_hooks(self, scenario_analyzer_agent, mock_prompt_loading):
         """Test that the ScenarioAnalyzer agent is configured with hooks."""
+        await scenario_analyzer_agent.ensure_prompt_loaded()
         agent = scenario_analyzer_agent.as_openai_agent()
-        
+
         # Verify hooks are configured
         assert hasattr(agent, 'hooks')
         assert isinstance(agent.hooks, ScenarioAnalyzerHooks)
-        
+
         # Verify hooks have the expected methods
         assert hasattr(agent.hooks, 'on_end')
         assert callable(agent.hooks.on_end)
@@ -42,72 +59,80 @@ class TestScenarioAnalyzerHooksIntegration:
 
 class TestScenarioAnalyzerAgentIntegration:
     """Test ScenarioAnalyzer agent integration with hooks."""
-    
+
     @pytest.fixture
     def scenario_analyzer_agent(self):
         """Create ScenarioAnalyzer agent instance."""
         return ScenarioAnalyzerAgent()
-    
+
     @pytest.fixture
     def mock_hooks(self):
         """Create mock hooks for testing."""
         hooks = Mock(spec=ScenarioAnalyzerHooks)
         hooks.on_end = AsyncMock()
         return hooks
-    
-    def test_agent_has_hooks_configured(self, scenario_analyzer_agent):
+
+    @pytest.mark.asyncio
+    async def test_agent_has_hooks_configured(self, scenario_analyzer_agent, mock_prompt_loading):
         """Test that the agent has hooks configured."""
+        await scenario_analyzer_agent.ensure_prompt_loaded()
         agent = scenario_analyzer_agent.as_openai_agent()
         assert hasattr(agent, 'hooks')
         assert isinstance(agent.hooks, ScenarioAnalyzerHooks)
-    
-    def test_agent_configuration_completeness(self, scenario_analyzer_agent):
+
+    @pytest.mark.asyncio
+    async def test_agent_configuration_completeness(self, scenario_analyzer_agent, mock_prompt_loading):
         """Test that the agent has all required configurations."""
+        await scenario_analyzer_agent.ensure_prompt_loaded()
         agent = scenario_analyzer_agent.as_openai_agent()
-        
+
         # Check required attributes
         assert hasattr(agent, 'name')
         assert hasattr(agent, 'instructions')
         assert hasattr(agent, 'model')
         assert hasattr(agent, 'tools')
         assert hasattr(agent, 'hooks')
-        
+
         # Check that hooks are properly configured
         assert isinstance(agent.hooks, ScenarioAnalyzerHooks)
-        
+
         # Check that tools are properly configured (should be empty for scenario analyzer)
         assert isinstance(agent.tools, list)
         assert len(agent.tools) == 0
-    
-    def test_agent_tools_configured(self, scenario_analyzer_agent):
+
+    @pytest.mark.asyncio
+    async def test_agent_tools_configured(self, scenario_analyzer_agent, mock_prompt_loading):
         """Test that the agent has the expected tools configured."""
+        await scenario_analyzer_agent.ensure_prompt_loaded()
         agent = scenario_analyzer_agent.as_openai_agent()
-        
+
         # Check that tools are configured (should be empty for scenario analyzer)
         assert hasattr(agent, 'tools')
         assert isinstance(agent.tools, list)
         assert len(agent.tools) == 0  # ScenarioAnalyzer has no tools
-    
-    def test_agent_model_settings_configured(self, scenario_analyzer_agent):
+
+    @pytest.mark.asyncio
+    async def test_agent_model_settings_configured(self, scenario_analyzer_agent, mock_prompt_loading):
         """Test that the agent has proper model settings configured."""
+        await scenario_analyzer_agent.ensure_prompt_loaded()
         agent = scenario_analyzer_agent.as_openai_agent()
-        
+
         # Check that model settings are configured
         assert hasattr(agent, 'model_settings')
         assert agent.model_settings is not None
-        
+
         # Check specific settings
         assert hasattr(agent.model_settings, 'temperature')
-        
+
         # Verify expected values
         assert agent.model_settings.temperature == 0.3
-    
+
     def test_agent_name_and_description(self, scenario_analyzer_agent):
         """Test that the agent has correct name and description."""
         agent_instance = scenario_analyzer_agent
         assert agent_instance.name == "Scenario Analyzer"
         assert agent_instance.description == "Analyzes player input to determine complexity, relevant mechanics, and optimal approach"
-    
+
     def test_agent_model_default(self, scenario_analyzer_agent):
         """Test that the agent has a valid model configured."""
         agent_instance = scenario_analyzer_agent
@@ -116,38 +141,38 @@ class TestScenarioAnalyzerAgentIntegration:
         assert isinstance(agent_instance.model, str)
         # Check that model is valid (exists in ModelName enum)
         assert ModelName.from_string(agent_instance.model) is not None
-    
-    def test_agent_system_prompt(self, scenario_analyzer_agent):
-        """Test that the agent has a system prompt configured."""
-        agent_instance = scenario_analyzer_agent
-        assert hasattr(agent_instance, 'system_prompt')
-        assert isinstance(agent_instance.system_prompt, str)
-        assert len(agent_instance.system_prompt) > 0
-        
-        # Check for key content in system prompt
-        prompt = agent_instance.system_prompt
-        assert "complexity" in prompt.lower()
-        assert "analyze" in prompt.lower()
-        assert "json" in prompt.lower()
-    
+
+    @pytest.mark.asyncio
+    async def test_agent_instructions_loaded(self, scenario_analyzer_agent, mock_prompt_loading):
+        """Test that the agent loads instructions from DB via PromptCacheMixin."""
+        await scenario_analyzer_agent.ensure_prompt_loaded()
+        agent = scenario_analyzer_agent.as_openai_agent()
+
+        # Check instructions are set (actual content tested in integration tests)
+        assert hasattr(agent, 'instructions')
+        assert isinstance(agent.instructions, str)
+        assert len(agent.instructions) > 0
+
     def test_agent_current_game_config_default(self, scenario_analyzer_agent):
         """Test that the agent has correct default game configuration."""
         agent_instance = scenario_analyzer_agent
         assert hasattr(agent_instance, 'current_game_config')
         assert isinstance(agent_instance.current_game_config, GameConfiguration)
         assert agent_instance.current_game_config.style == GameStyle.BALANCED
-    
+
     def test_agent_ruling_cache_default(self, scenario_analyzer_agent):
         """Test that the agent has correct default ruling cache."""
         agent_instance = scenario_analyzer_agent
         assert hasattr(agent_instance, 'ruling_cache')
         assert isinstance(agent_instance.ruling_cache, dict)
         assert len(agent_instance.ruling_cache) == 0
-    
-    def test_agent_tool_use_behavior(self, scenario_analyzer_agent):
+
+    @pytest.mark.asyncio
+    async def test_agent_tool_use_behavior(self, scenario_analyzer_agent, mock_prompt_loading):
         """Test that the agent has proper tool use behavior configured."""
+        await scenario_analyzer_agent.ensure_prompt_loaded()
         agent = scenario_analyzer_agent.as_openai_agent()
-        
+
         # Check tool use behavior
         assert hasattr(agent, 'tool_use_behavior')
         assert agent.tool_use_behavior == "run_llm_again"

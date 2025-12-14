@@ -92,7 +92,7 @@ class TestSceneDescriberAgent:
 
     @pytest.mark.asyncio
     async def test_scene_describer_initialization(self):
-        """Scene describer should initialize with tools."""
+        """Scene describer should initialize correctly with pre-rolled perception checks."""
         agent = SceneDescriberAgent()
 
         analysis_context = {
@@ -110,9 +110,10 @@ class TestSceneDescriberAgent:
         # Should have agent initialized
         assert agent.agent is not None
 
-        # Should have perception_check tool
+        # Scene describer now uses pre-rolled perception checks instead of tools
+        # The agent receives pre-rolled results in the prompt, eliminating tool calls
         assert agent.agent.tools is not None
-        assert len(agent.agent.tools) > 0
+        assert len(agent.agent.tools) == 0  # No tools - uses pre-rolls instead
 
     @pytest.mark.asyncio
     @pytest.mark.skipif(

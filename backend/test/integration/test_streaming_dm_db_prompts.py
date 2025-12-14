@@ -15,10 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from db.src import db_manager
 from gaia_private.prompts.prompt_service import PromptService
 from gaia_private.prompts.prompt_loader import load_prompt_text
-from gaia_private.agents.dungeon_master.prompts import (
-    UNIFIED_STREAMING_DM_PROMPT,
-    METADATA_GENERATION_PROMPT,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -130,12 +126,12 @@ async def test_template_variable_resolution_from_db(db_session: AsyncSession):
 
     prompt_service = PromptService(db_session)
 
-    # Get prompt from database
-    unified_prompt = await prompt_service.get_prompt_with_fallback(
+    # Get prompt from database (no fallback - DB is required)
+    unified_prompt = await prompt_service.get_prompt(
         agent_type="streaming_dm",
-        prompt_key="unified_streaming",
-        fallback=UNIFIED_STREAMING_DM_PROMPT
+        prompt_key="unified_streaming"
     )
+    assert unified_prompt is not None, "unified_streaming prompt must exist in DB"
 
     # Resolve with runtime variables
     test_vars = {
@@ -167,11 +163,10 @@ async def test_load_prompt_text_with_db_available():
     """Test load_prompt_text function when database is available."""
     logger.info("🔍 Testing load_prompt_text with real database...")
 
-    # Load using load_prompt_text (should use DB, not fallback)
+    # Load using load_prompt_text (no fallback - DB is required)
     unified_result = await load_prompt_text(
         agent_type="streaming_dm",
         prompt_key="unified_streaming",
-        fallback=UNIFIED_STREAMING_DM_PROMPT,
         logger=logger,
         log_name="TestDBLoad",
         template_vars={
@@ -182,6 +177,7 @@ async def test_load_prompt_text_with_db_available():
         },
         resolve_template=True,
     )
+    assert unified_result, "unified_streaming prompt must be loaded from DB"
 
     # Verify template variables were resolved
     assert "DB test history" in unified_result, "Should resolve conversation_history"

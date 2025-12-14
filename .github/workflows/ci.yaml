@@ -20,6 +20,9 @@ concurrency:
 
 jobs:
   build:
+    # Skip CI for fork PRs - they don't have access to secrets
+    # Use /run-ci command to trigger CI on fork PRs via internal branch
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
 

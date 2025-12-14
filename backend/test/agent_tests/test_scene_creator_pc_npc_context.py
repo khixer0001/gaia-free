@@ -9,12 +9,26 @@ from gaia_private.agents.generators.scene_creator import (
 from gaia.models.scene_info import SceneInfo
 
 
+# Test prompt content for mocking
+TEST_SCENE_CREATOR_PROMPT = """You are a Scene Creator. Create a vivid and engaging scene for a D&D campaign."""
+
+
 @pytest.fixture(autouse=True)
 def scene_storage_env(tmp_path, monkeypatch):
     """Ensure scene storage environment variables exist for tests."""
     monkeypatch.setenv("CAMPAIGN_STORAGE_PATH", str(tmp_path))
     monkeypatch.setenv("ENVIRONMENT_NAME", "test")
     yield
+
+
+@pytest.fixture
+def mock_prompt_loading():
+    """Mock the prompt loading to avoid DB dependency."""
+    with patch('gaia_private.prompts.prompt_cache_mixin.load_prompt_text') as mock:
+        async def mock_loader(agent_type, prompt_key, fallback, logger, log_name, **kwargs):
+            return TEST_SCENE_CREATOR_PROMPT
+        mock.side_effect = mock_loader
+        yield mock
 
 
 class TestSceneCreatorPCNPCContext:
@@ -26,8 +40,9 @@ class TestSceneCreatorPCNPCContext:
         return SceneCreatorAgent(campaign_id="test-campaign")
 
     @pytest.mark.asyncio
-    async def test_context_pcs_and_npcs_extraction(self, scene_creator_agent):
+    async def test_context_pcs_and_npcs_extraction(self, scene_creator_agent, mock_prompt_loading):
         """Test that hooks extract PCs and NPCs from context properly."""
+        await scene_creator_agent.ensure_prompt_loaded()
         agent = scene_creator_agent.as_openai_agent()
 
         # Create context with player and NPC data
@@ -67,8 +82,9 @@ class TestSceneCreatorPCNPCContext:
         assert "npc:guard" in agent.hooks.scene_data.npcs_present
 
     @pytest.mark.asyncio
-    async def test_context_pcs_override_output(self, scene_creator_agent):
+    async def test_context_pcs_override_output(self, scene_creator_agent, mock_prompt_loading):
         """Test that context PCs override agent output."""
+        await scene_creator_agent.ensure_prompt_loaded()
         agent = scene_creator_agent.as_openai_agent()
 
         # Context with correct PC data
@@ -103,8 +119,9 @@ class TestSceneCreatorPCNPCContext:
         assert agent.hooks.scene_data.npcs_present == []
 
     @pytest.mark.asyncio
-    async def test_no_fallback_to_output_when_no_context(self, scene_creator_agent):
+    async def test_no_fallback_to_output_when_no_context(self, scene_creator_agent, mock_prompt_loading):
         """Test that empty context results in empty PC/NPC lists (no fallback to output)."""
+        await scene_creator_agent.ensure_prompt_loaded()
         agent = scene_creator_agent.as_openai_agent()
 
         # Context without player/NPC data
@@ -134,8 +151,9 @@ class TestSceneCreatorPCNPCContext:
         assert agent.hooks.scene_data.npcs_present == []
 
     @pytest.mark.asyncio
-    async def test_string_player_ids_in_context(self, scene_creator_agent):
+    async def test_string_player_ids_in_context(self, scene_creator_agent, mock_prompt_loading):
         """Test that string player IDs in context are handled correctly."""
+        await scene_creator_agent.ensure_prompt_loaded()
         agent = scene_creator_agent.as_openai_agent()
 
         # Context with simple string IDs
@@ -163,8 +181,9 @@ class TestSceneCreatorPCNPCContext:
         assert agent.hooks.scene_data.npcs_present == ["Goblin", "Orc"]
 
     @pytest.mark.asyncio
-    async def test_empty_context_uses_defaults(self, scene_creator_agent):
+    async def test_empty_context_uses_defaults(self, scene_creator_agent, mock_prompt_loading):
         """Test that empty context results in empty PC/NPC lists."""
+        await scene_creator_agent.ensure_prompt_loaded()
         agent = scene_creator_agent.as_openai_agent()
 
         # Empty context

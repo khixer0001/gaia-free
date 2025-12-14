@@ -26,11 +26,9 @@ async def test_imports():
     logger.info("🔍 Testing imports...")
 
     try:
-        from gaia_private.agents.dungeon_master.prompts import (
-            UNIFIED_STREAMING_DM_PROMPT,
-            METADATA_GENERATION_PROMPT,
-        )
-        logger.info("✅ Streaming prompts imported successfully")
+        # Note: Streaming prompts are now loaded from DB only (no hardcoded fallbacks)
+        from gaia_private.prompts.prompt_loader import load_prompt_text
+        logger.info("✅ Prompt loader imported successfully")
 
         from gaia_private.agents.dungeon_master.orchestrator import (
             StreamingDMOrchestrator,
@@ -187,17 +185,12 @@ async def test_db_backed_template_loading():
 
     try:
         from gaia_private.prompts.prompt_loader import load_prompt_text
-        from gaia_private.agents.dungeon_master.prompts import (
-            UNIFIED_STREAMING_DM_PROMPT,
-            METADATA_GENERATION_PROMPT,
-        )
 
-        # Test loading unified streaming prompt with template variables
+        # Test loading unified streaming prompt with template variables (no fallback - DB required)
         logger.info("Testing load_prompt_text for unified_streaming...")
         unified_result = await load_prompt_text(
             agent_type="streaming_dm",
             prompt_key="unified_streaming",
-            fallback=UNIFIED_STREAMING_DM_PROMPT,
             logger=logger,
             log_name="TestUnifiedStreaming",
             template_vars={
@@ -208,6 +201,7 @@ async def test_db_backed_template_loading():
             },
             resolve_template=True,
         )
+        assert unified_result, "unified_streaming prompt must be loaded from DB"
 
         # Verify template variables were resolved
         assert "Test history" in unified_result, "Should resolve conversation_history"
@@ -217,12 +211,11 @@ async def test_db_backed_template_loading():
         assert "{{conversation_history}}" not in unified_result, "Should not have unresolved template vars"
         logger.info("✅ Unified streaming prompt loaded with resolved templates")
 
-        # Test loading metadata prompt with template variables
+        # Test loading metadata prompt with template variables (no fallback - DB required)
         logger.info("Testing load_prompt_text for metadata_generation...")
         metadata_result = await load_prompt_text(
             agent_type="streaming_dm",
             prompt_key="metadata_generation",
-            fallback=METADATA_GENERATION_PROMPT,
             logger=logger,
             log_name="TestMetadataGeneration",
             template_vars={
@@ -234,6 +227,7 @@ async def test_db_backed_template_loading():
             },
             resolve_template=True,
         )
+        assert metadata_result, "metadata_generation prompt must be loaded from DB"
 
         # Verify template variables were resolved
         assert "Meta history" in metadata_result, "Should resolve conversation_history"

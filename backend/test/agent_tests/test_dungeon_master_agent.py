@@ -2,6 +2,7 @@
 
 import json
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -15,14 +16,30 @@ from gaia_private.agents.tools.formatters.dm_output_formatter_tool import (
 )
 
 
+# Test prompt content for mocking
+TEST_DM_PROMPT = """You are a Dungeon Master. Create an engaging narrative experience for the players."""
+
+
+@pytest.fixture
+def mock_prompt_loading():
+    """Mock the prompt loading to avoid DB dependency."""
+    with patch('gaia_private.prompts.prompt_cache_mixin.load_prompt_text') as mock:
+        async def mock_loader(agent_type, prompt_key, fallback, logger, log_name, **kwargs):
+            return TEST_DM_PROMPT
+        mock.side_effect = mock_loader
+        yield mock
+
+
 @pytest.fixture
 def dm_agent():
     """Create a DungeonMaster agent instance for tests."""
     return DungeonMasterAgent()
 
 
-def test_agent_configuration_disables_guardrails(dm_agent):
+@pytest.mark.asyncio
+async def test_agent_configuration_disables_guardrails(dm_agent, mock_prompt_loading):
     """The DM agent should no longer enforce output guardrails or output types."""
+    await dm_agent.ensure_prompt_loaded()
     agent = dm_agent.as_openai_agent()
 
     assert agent.model_settings.tool_choice == "auto"
