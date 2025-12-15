@@ -10,6 +10,17 @@ from gaia.api.schemas.admin.campaign_admin_response import CampaignAdminResponse
 from gaia.api.schemas.admin.campaign_detail_response import CampaignDetailResponse
 from gaia.api.schemas.admin.turn_event_response import TurnEventResponse
 from gaia.api.schemas.admin.campaign_stats_response import CampaignStatsResponse
+from gaia.api.schemas.admin.character_admin_response import CharacterAdminResponse
+from gaia.api.schemas.admin.character_detail_response import (
+    CharacterDetailResponse,
+    CampaignInstanceSummary,
+    UserAssociationSummary,
+)
+from gaia.api.schemas.admin.character_stats_response import CharacterStatsResponse
+from gaia.api.schemas.admin.character_update_request import (
+    CharacterUpdateRequest,
+    AddUserAssociationRequest,
+)
 
 __all__ = [
     "RegisterUserRequest",
@@ -22,4 +33,11 @@ __all__ = [
     "CampaignDetailResponse",
     "TurnEventResponse",
     "CampaignStatsResponse",
+    "CharacterAdminResponse",
+    "CharacterDetailResponse",
+    "CampaignInstanceSummary",
+    "UserAssociationSummary",
+    "CharacterStatsResponse",
+    "CharacterUpdateRequest",
+    "AddUserAssociationRequest",
 ]

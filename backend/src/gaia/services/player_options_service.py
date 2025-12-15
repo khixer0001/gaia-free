@@ -270,7 +270,7 @@ class PlayerOptionsService:
         Returns:
             List of ConnectedPlayer objects for players in the scene
         """
-        from gaia.mechanics.character.character_storage import CharacterStorage
+        from gaia.mechanics.character.character_storage_adapter import CharacterStorageAdapter
 
 
         if not scene_info:
@@ -285,7 +285,7 @@ class PlayerOptionsService:
 
         connected_players: List[ConnectedPlayer] = []
         try:
-            char_storage = CharacterStorage(campaign_id)
+            char_storage = CharacterStorageAdapter()
 
             for character_id in pcs_present:
                 if not character_id:

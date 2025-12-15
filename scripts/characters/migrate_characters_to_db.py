@@ -26,23 +26,71 @@ import argparse
 import json
 import logging
 import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Dict, List, Any, Optional
 from datetime import datetime
 
-# Add backend/src to path for gaia imports
-# Script is at scripts/characters/, so we need to go up to repo root then into backend/src
-repo_root = Path(__file__).parent.parent.parent
-backend_src_path = repo_root / "backend" / "src"
-sys.path.insert(0, str(backend_src_path))
 
+def is_inside_docker() -> bool:
+    """Check if running inside a Docker container."""
+    return os.path.exists("/.dockerenv")
+
+
+def get_postgres_password() -> str:
+    """Get postgres password from environment or postgres container."""
+    # First check local environment
+    password = os.getenv('POSTGRES_PASSWORD')
+    if password:
+        return password
+
+    # Try to get from postgres container
+    try:
+        result = subprocess.run(
+            ["docker", "exec", "gaia-postgres", "printenv", "POSTGRES_PASSWORD"],
+            capture_output=True, text=True
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip()
+    except Exception:
+        pass
+
+    return ""
+
+
+def reexec_in_docker():
+    """Re-execute this script inside the gaia-backend-dev container."""
+    script_path = "/home/gaia/scripts/characters/migrate_characters_to_db.py"
+    # Use -it only if we have a TTY, otherwise just -i
+    docker_flags = "-it" if sys.stdin.isatty() else "-i"
+
+    # Get postgres password and pass it to the container
+    password = get_postgres_password()
+    env_args = ["-e", f"POSTGRES_PASSWORD={password}"] if password else []
+
+    args = ["docker", "exec"] + env_args + [docker_flags, "gaia-backend-dev", "python3", script_path] + sys.argv[1:]
+    print(f"Re-executing inside Docker: {' '.join(args)}")
+    result = subprocess.run(args)
+    sys.exit(result.returncode)
+
+
+# Auto-execute inside Docker if running on host
+if not is_inside_docker():
+    reexec_in_docker()
+
+# Now we're inside Docker - imports will work with PYTHONPATH
 from gaia.models.character import CharacterProfile as CharacterProfileDataclass
-from gaia.models.character import CharacterInfo
 from gaia.models.character.npc_profile import NpcProfile as NpcProfileDataclass
-from gaia.models.character.enums import CharacterType, CharacterRole, VoiceArchetype
+from gaia.models.character.character_info import CharacterInfo
+from gaia.models.character.enums import CharacterType, CharacterRole, CharacterStatus, VoiceArchetype
 from gaia.infra.storage.character_repository import CharacterRepository
 from gaia.mechanics.character.utils import CharacterDataConverter
+from gaia.models.character_instance_db import CharacterCampaignInstance
+from gaia.models.campaign_db import Campaign
+from db.src.connection import db_manager
+from sqlalchemy import select
+import uuid as uuid_module
 
 logger = logging.getLogger(__name__)
 
@@ -269,14 +317,24 @@ class CharacterMigration:
     def migrate_characters(
         self,
         campaign_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+        user_email: Optional[str] = None,
+        create_profiles: bool = True,
     ) -> int:
         """Migrate character instances from disk to database.
 
+        When create_profiles=True, this will also create character profiles
+        for any characters that don't already have one in the database.
+        Campaign instances are NOT created (would require campaign UUID mapping).
+
         Args:
             campaign_id: Optional campaign ID to filter characters
+            user_id: User ID to assign as profile owner
+            user_email: User email for profile ownership
+            create_profiles: If True, create profiles for characters without one
 
         Returns:
-            Number of characters migrated
+            Number of characters migrated (profiles created)
         """
         if not self.characters_path.exists():
             logger.warning(f"Characters path not found: {self.characters_path}")
@@ -300,26 +358,57 @@ class CharacterMigration:
                 if campaign_id not in char_campaigns:
                     continue
 
-            # Convert to CharacterInfo
-            try:
-                character_info = self.converter.from_dict(char_data, CharacterInfo)
-            except Exception as e:
-                logger.error(f"Failed to convert character {char_file.stem}: {e}")
-                self.stats['characters_failed'] += 1
-                continue
+            character_id = char_data.get('character_id', char_file.stem)
+            character_name = char_data.get('name', 'Unknown')
 
-            logger.info(f"Processing character: {character_info.character_id} ({character_info.name})")
+            logger.info(f"Processing character: {character_id} ({character_name})")
 
             if self.dry_run:
-                logger.info(f"  [DRY RUN] Would migrate character {character_info.character_id}")
+                logger.info(f"  [DRY RUN] Would migrate character {character_id}")
                 self.stats['characters_migrated'] += 1
                 migrated += 1
                 continue
 
-            # Note: Character instances require both profile and campaign UUIDs
-            # This is a simplified migration - in production, you'd need campaign UUID mapping
-            logger.warning(f"  Character instance migration requires campaign UUID mapping - skipping {character_info.character_id}")
-            self.stats['characters_skipped'] += 1
+            if not create_profiles:
+                # Skip if not creating profiles
+                logger.info(f"  Skipping profile creation for {character_id} (create_profiles=False)")
+                self.stats['characters_skipped'] += 1
+                continue
+
+            if not self.repository:
+                logger.warning(f"  No repository available - skipping {character_id}")
+                self.stats['characters_skipped'] += 1
+                continue
+
+            try:
+                # Check if profile already exists
+                existing_uuid = self.repository.get_profile_by_external_id_sync(character_id)
+
+                if existing_uuid:
+                    logger.info(f"  Profile {character_id} already exists, skipping")
+                    self.stats['characters_skipped'] += 1
+                    continue
+
+                # Create profile from character data
+                profile = self._dict_to_character_profile(char_data)
+                if not profile:
+                    self.stats['characters_failed'] += 1
+                    continue
+
+                # Create profile in database
+                profile_uuid = self.repository.create_profile_sync(
+                    profile,
+                    user_id=user_id,
+                    user_email=user_email,
+                )
+
+                logger.info(f"  ✓ Migrated character profile {character_id} (UUID: {profile_uuid})")
+                self.stats['characters_migrated'] += 1
+                migrated += 1
+
+            except Exception as e:
+                logger.error(f"  ✗ Failed to migrate character {character_id}: {e}")
+                self.stats['characters_failed'] += 1
 
         return migrated
 
@@ -343,6 +432,229 @@ class CharacterMigration:
         # For now, this is a placeholder
         logger.info("NPC migration not yet implemented")
         return 0
+
+    def migrate_campaign_instances(self) -> int:
+        """Migrate character-campaign associations from disk storage.
+
+        Iterates through all campaign directories and creates CharacterCampaignInstance
+        records linking character profiles to their campaigns.
+
+        Returns:
+            Number of campaign instances created
+        """
+        logger.info("Migrating campaign instances from campaign storage")
+
+        # Initialize stats for campaign instances
+        if 'instances_found' not in self.stats:
+            self.stats['instances_found'] = 0
+            self.stats['instances_created'] = 0
+            self.stats['instances_skipped'] = 0
+            self.stats['instances_failed'] = 0
+
+        created = 0
+
+        # Find all campaign directories
+        campaign_dirs = list(self.base_path.glob("campaign_*"))
+        logger.info(f"Found {len(campaign_dirs)} campaign directories")
+
+        for campaign_dir in campaign_dirs:
+            campaign_external_id = campaign_dir.name  # e.g., "campaign_213"
+
+            # Check if characters directory exists
+            characters_dir = campaign_dir / "data" / "characters"
+            if not characters_dir.exists():
+                logger.debug(f"No characters directory in {campaign_external_id}")
+                continue
+
+            # Get campaign UUID from database
+            campaign_uuid = self._get_campaign_uuid(campaign_external_id)
+            if not campaign_uuid:
+                logger.warning(f"Campaign {campaign_external_id} not found in database, skipping")
+                continue
+
+            logger.info(f"Processing campaign {campaign_external_id} (UUID: {campaign_uuid})")
+
+            # Process each character file
+            for char_file in characters_dir.glob("*.json"):
+                self.stats['instances_found'] += 1
+
+                # Load character data
+                char_data = self._load_json_file(char_file)
+                if not char_data:
+                    self.stats['instances_failed'] += 1
+                    continue
+
+                character_external_id = char_data.get('character_id', char_file.stem)
+                character_name = char_data.get('name', 'Unknown')
+
+                logger.info(f"  Processing character: {character_external_id} ({character_name})")
+
+                if self.dry_run:
+                    logger.info(f"    [DRY RUN] Would create campaign instance for {character_external_id}")
+                    self.stats['instances_created'] += 1
+                    created += 1
+                    continue
+
+                try:
+                    # Get character profile UUID (method returns UUID directly, not profile object)
+                    profile_uuid = self.repository.get_profile_by_external_id_sync(character_external_id)
+                    if not profile_uuid:
+                        logger.warning(f"    Profile {character_external_id} not found in database, skipping")
+                        self.stats['instances_skipped'] += 1
+                        continue
+
+                    # Check if instance already exists
+                    existing = self._get_existing_instance(profile_uuid, campaign_uuid)
+                    if existing:
+                        logger.info(f"    Instance already exists for {character_external_id} in {campaign_external_id}")
+                        self.stats['instances_skipped'] += 1
+                        continue
+
+                    # Create campaign instance
+                    instance = self._create_campaign_instance(char_data, profile_uuid, campaign_uuid)
+                    if instance:
+                        logger.info(f"    ✓ Created campaign instance for {character_external_id} (UUID: {instance.instance_id})")
+                        self.stats['instances_created'] += 1
+                        created += 1
+                    else:
+                        self.stats['instances_failed'] += 1
+
+                except Exception as e:
+                    logger.error(f"    ✗ Failed to create instance for {character_external_id}: {e}")
+                    self.stats['instances_failed'] += 1
+
+        return created
+
+    def _get_campaign_uuid(self, external_campaign_id: str) -> Optional[uuid_module.UUID]:
+        """Get campaign UUID from database by external ID.
+
+        Args:
+            external_campaign_id: Filesystem campaign ID (e.g., "campaign_213")
+
+        Returns:
+            Campaign UUID or None if not found
+        """
+        if self.dry_run:
+            return uuid_module.uuid4()  # Return dummy UUID for dry run
+
+        try:
+            with db_manager.get_sync_session() as session:
+                result = session.execute(
+                    select(Campaign).where(Campaign.external_campaign_id == external_campaign_id)
+                ).scalar_one_or_none()
+
+                return result.campaign_id if result else None
+        except Exception as e:
+            logger.error(f"Failed to look up campaign {external_campaign_id}: {e}")
+            return None
+
+    def _get_existing_instance(
+        self,
+        character_id: uuid_module.UUID,
+        campaign_id: uuid_module.UUID,
+    ) -> Optional[CharacterCampaignInstance]:
+        """Check if campaign instance already exists.
+
+        Args:
+            character_id: Character profile UUID
+            campaign_id: Campaign UUID
+
+        Returns:
+            Existing instance or None
+        """
+        try:
+            with db_manager.get_sync_session() as session:
+                return session.execute(
+                    select(CharacterCampaignInstance).where(
+                        CharacterCampaignInstance.character_id == character_id,
+                        CharacterCampaignInstance.campaign_id == campaign_id,
+                    )
+                ).scalar_one_or_none()
+        except Exception as e:
+            logger.error(f"Failed to check existing instance: {e}")
+            return None
+
+    def _create_campaign_instance(
+        self,
+        char_data: Dict[str, Any],
+        character_id: uuid_module.UUID,
+        campaign_id: uuid_module.UUID,
+    ) -> Optional[CharacterCampaignInstance]:
+        """Create a CharacterCampaignInstance from character data.
+
+        Args:
+            char_data: Character data from JSON file
+            character_id: Character profile UUID
+            campaign_id: Campaign UUID
+
+        Returns:
+            Created instance or None if failed
+        """
+        try:
+            # Parse status
+            status_str = char_data.get('status', 'healthy')
+            try:
+                status = CharacterStatus(status_str)
+            except ValueError:
+                status = CharacterStatus.HEALTHY
+
+            # Parse role
+            role_str = char_data.get('character_role', 'player')
+            try:
+                role = CharacterRole(role_str)
+            except ValueError:
+                role = CharacterRole.PLAYER
+
+            # Parse datetime fields
+            first_appearance = None
+            if char_data.get('first_appearance'):
+                try:
+                    first_appearance = datetime.fromisoformat(char_data['first_appearance'])
+                except:
+                    pass
+
+            last_interaction = None
+            if char_data.get('last_interaction'):
+                try:
+                    last_interaction = datetime.fromisoformat(char_data['last_interaction'])
+                except:
+                    pass
+
+            # Create instance
+            instance = CharacterCampaignInstance(
+                character_id=character_id,
+                campaign_id=campaign_id,
+                current_level=char_data.get('level', 1),
+                hit_points_current=char_data.get('hit_points_current', 10),
+                hit_points_max=char_data.get('hit_points_max', 10),
+                armor_class=char_data.get('armor_class', 10),
+                status=status.value,
+                status_effects=[e if isinstance(e, str) else e.get('value', e) for e in char_data.get('status_effects', [])],
+                inventory=char_data.get('inventory', {}),
+                abilities=char_data.get('abilities', {}),
+                quests=char_data.get('quests', []),
+                location=char_data.get('location'),
+                dialog_history=char_data.get('dialog_history', []),
+                character_role=role.value,
+                capabilities=char_data.get('capabilities', 0),
+                action_points=char_data.get('action_points'),
+                combat_stats=char_data.get('combat_stats'),
+                initiative_modifier=char_data.get('initiative_modifier', 0),
+                hostile=char_data.get('hostile'),
+                first_appearance=first_appearance,
+                last_interaction=last_interaction,
+                interaction_count=char_data.get('interaction_count', 0),
+            )
+
+            with db_manager.get_sync_session() as session:
+                session.add(instance)
+                session.commit()
+                session.refresh(instance)
+                return instance
+
+        except Exception as e:
+            logger.error(f"Failed to create campaign instance: {e}")
+            return None
 
     def print_summary(self):
         """Print migration summary statistics."""
@@ -371,6 +683,14 @@ class CharacterMigration:
         print(f"  Found:    {self.stats['npcs_found']}")
         print(f"  Migrated: {self.stats['npcs_migrated']}")
         print(f"  Failed:   {self.stats['npcs_failed']}")
+
+        # Campaign instances stats (if migration was run)
+        if 'instances_found' in self.stats:
+            print("\nCampaign Instances:")
+            print(f"  Found:    {self.stats['instances_found']}")
+            print(f"  Created:  {self.stats['instances_created']}")
+            print(f"  Skipped:  {self.stats['instances_skipped']}")
+            print(f"  Failed:   {self.stats['instances_failed']}")
 
         print("=" * 60)
 
@@ -437,6 +757,18 @@ def main():
         help='Base path for character storage (defaults to CAMPAIGN_STORAGE_PATH)',
     )
 
+    parser.add_argument(
+        '--campaign-instances-only',
+        action='store_true',
+        help='Only migrate campaign instances (links between characters and campaigns)',
+    )
+
+    parser.add_argument(
+        '--include-campaign-instances',
+        action='store_true',
+        help='Also migrate campaign instances after profiles/characters',
+    )
+
     args = parser.parse_args()
 
     # Validate arguments
@@ -467,6 +799,8 @@ def main():
         elif args.characters_only:
             migration.migrate_characters(
                 campaign_id=args.campaign_id,
+                user_id=args.user_id,
+                user_email=args.email,
             )
         elif args.npcs_only:
             migration.migrate_npcs(
@@ -474,6 +808,9 @@ def main():
                 user_id=args.user_id,
                 user_email=args.email,
             )
+        elif args.campaign_instances_only:
+            # Only migrate campaign instances
+            migration.migrate_campaign_instances()
         else:
             # Migrate both profiles and characters
             migration.migrate_profiles(
@@ -482,7 +819,12 @@ def main():
             )
             migration.migrate_characters(
                 campaign_id=args.campaign_id,
+                user_id=args.user_id,
+                user_email=args.email,
             )
+            # Optionally migrate campaign instances
+            if args.include_campaign_instances:
+                migration.migrate_campaign_instances()
 
         # Print summary
         migration.print_summary()

@@ -84,7 +84,8 @@ async def require_super_admin(
     return user
 
 
-router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(require_super_admin)])
+# Router without prefix - prefix is added by __init__.py
+router = APIRouter(tags=["admin"])
 
 
 @router.get("/allowlist/users", response_model=List[UserResponse])
@@ -489,4 +490,3 @@ async def get_campaign_events(
     events = result.scalars().all()
 
     return [TurnEventResponse.from_model(e) for e in events]
-

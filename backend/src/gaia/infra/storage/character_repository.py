@@ -19,6 +19,10 @@ from gaia.models.character_db import CharacterProfile
 from gaia.models.character_instance_db import CharacterCampaignInstance
 from gaia.models.npc_profile_db import NpcProfile
 from gaia.models.character_user_db import CharacterUser
+# Import all related models to ensure SQLAlchemy mappers are configured
+from gaia.models.campaign_db import Campaign  # noqa: F401
+from gaia.models.campaign_state_db import CampaignState  # noqa: F401
+from gaia.models.turn_event_db import TurnEvent  # noqa: F401
 from gaia.models.character.character_profile import CharacterProfile as CharacterProfileDataclass
 from gaia.models.character.character_info import CharacterInfo
 from gaia.models.character.npc_profile import NpcProfile as NpcProfileDataclass

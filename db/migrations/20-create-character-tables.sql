@@ -28,14 +28,14 @@ CREATE TABLE IF NOT EXISTS game.character_profiles (
     gender VARCHAR(50),
     age_category VARCHAR(50),
     build VARCHAR(50),
-    height_description VARCHAR(100),
-    facial_expression VARCHAR(100),
+    height_description VARCHAR(255),
+    facial_expression TEXT,
     facial_features TEXT,
     attire TEXT,
-    primary_weapon VARCHAR(255),
+    primary_weapon TEXT,
     distinguishing_feature TEXT,
     background_setting TEXT,
-    pose VARCHAR(255),
+    pose TEXT,
 
     -- Descriptions
     backstory TEXT DEFAULT '',
@@ -248,3 +248,16 @@ CREATE TRIGGER trg_character_users_updated_at
     BEFORE UPDATE ON game.character_users
     FOR EACH ROW
     EXECUTE FUNCTION game.update_character_updated_at();
+
+
+-- Add character_db_id FK to scene_entities table
+-- Allows optional linking of scene entities to character profiles for referential integrity
+ALTER TABLE game.scene_entities
+ADD COLUMN IF NOT EXISTS character_db_id UUID
+REFERENCES game.character_profiles(character_id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_scene_entities_character_db_id
+ON game.scene_entities(character_db_id) WHERE character_db_id IS NOT NULL;
+
+COMMENT ON COLUMN game.scene_entities.character_db_id IS
+'Optional FK to character_profiles for character-type entities. NULL for non-character entities or legacy records.';

@@ -66,14 +66,14 @@ class CharacterProfile(BaseModel):
     gender: Mapped[Optional[str]] = mapped_column(String(50))
     age_category: Mapped[Optional[str]] = mapped_column(String(50))
     build: Mapped[Optional[str]] = mapped_column(String(50))
-    height_description: Mapped[Optional[str]] = mapped_column(String(100))
-    facial_expression: Mapped[Optional[str]] = mapped_column(String(100))
+    height_description: Mapped[Optional[str]] = mapped_column(String(255))
+    facial_expression: Mapped[Optional[str]] = mapped_column(Text)
     facial_features: Mapped[Optional[str]] = mapped_column(Text)
     attire: Mapped[Optional[str]] = mapped_column(Text)
-    primary_weapon: Mapped[Optional[str]] = mapped_column(String(255))
+    primary_weapon: Mapped[Optional[str]] = mapped_column(Text)
     distinguishing_feature: Mapped[Optional[str]] = mapped_column(Text)
     background_setting: Mapped[Optional[str]] = mapped_column(Text)
-    pose: Mapped[Optional[str]] = mapped_column(String(255))
+    pose: Mapped[Optional[str]] = mapped_column(Text)
 
     # Descriptions
     backstory: Mapped[Optional[str]] = mapped_column(Text, default="")

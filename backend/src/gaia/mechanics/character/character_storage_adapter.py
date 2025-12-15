@@ -10,6 +10,7 @@ The adapter is controlled by the USE_CHARACTER_DATABASE environment variable.
 import logging
 import os
 import uuid
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 from gaia.mechanics.character.character_storage import CharacterStorage
@@ -49,7 +50,7 @@ class CharacterStorageAdapter:
 
     def _check_database_enabled(self) -> bool:
         """Check if database storage is enabled via environment variable."""
-        env_value = os.getenv("USE_CHARACTER_DATABASE", "false")
+        env_value = os.getenv("USE_CHARACTER_DATABASE", "true")
         return env_value.lower() == "true"
 
     def _parse_uuid(self, value: Optional[str]) -> Optional[uuid.UUID]:
@@ -74,6 +75,7 @@ class CharacterStorageAdapter:
         character_id: Optional[str] = None,
         user_id: Optional[str] = None,
         user_email: Optional[str] = None,
+        campaign_uuid: Optional[uuid.UUID] = None,
     ) -> str:
         """Save a character to storage.
 
@@ -85,6 +87,7 @@ class CharacterStorageAdapter:
             character_id: Optional existing character ID
             user_id: Optional user ID who owns this character
             user_email: Optional user email
+            campaign_uuid: Optional campaign UUID for creating campaign instance
 
         Returns:
             The character ID used for storage
@@ -102,7 +105,9 @@ class CharacterStorageAdapter:
         # If database is enabled, also save to database
         if self.use_database and self.repository:
             try:
-                self._save_to_database(character_data, final_id, user_id, user_email)
+                self._save_to_database(
+                    character_data, final_id, user_id, user_email, campaign_uuid
+                )
             except Exception as e:
                 logger.warning(f"Failed to save character {final_id} to database: {e}")
                 # Continue - disk save succeeded
@@ -115,7 +120,8 @@ class CharacterStorageAdapter:
         character_id: str,
         user_id: Optional[str],
         user_email: Optional[str],
-    ) -> None:
+        campaign_uuid: Optional[uuid.UUID] = None,
+    ) -> Optional[uuid.UUID]:
         """Save character to database.
 
         Args:
@@ -123,6 +129,10 @@ class CharacterStorageAdapter:
             character_id: Character identifier
             user_id: Optional user ID
             user_email: Optional user email
+            campaign_uuid: Optional campaign UUID for creating campaign instance
+
+        Returns:
+            The database UUID of the character profile, or None on failure
         """
         # Check if profile already exists
         existing = None
@@ -149,23 +159,213 @@ class CharacterStorageAdapter:
             appearance=character_data.get("appearance", ""),
         )
 
+        profile_uuid: Optional[uuid.UUID] = None
+
         if existing:
             # Update existing profile
             self.repository.update_profile_sync(existing.character_id, profile)
+            profile_uuid = existing.character_id
             logger.debug(f"Updated character {character_id} in database")
         else:
             # Create new profile
-            self.repository.create_profile_sync(profile, user_id, user_email)
-            logger.debug(f"Created character {character_id} in database")
+            profile_uuid = self.repository.create_profile_sync(profile, user_id, user_email)
+            logger.debug(f"Created character {character_id} in database (UUID: {profile_uuid})")
 
-    def load_character(self, character_id: str) -> Optional[Dict[str, Any]]:
+        # Create campaign instance if campaign UUID provided
+        if campaign_uuid and profile_uuid:
+            self._ensure_campaign_instance(
+                character_id=character_id,
+                profile_uuid=profile_uuid,
+                campaign_uuid=campaign_uuid,
+                character_data=character_data,
+            )
+
+        # Create NPC profile if this is a hostile/NPC character
+        is_hostile = character_data.get("hostile", False)
+        is_npc_type = character_data.get("character_type") == "npc"
+        if (is_hostile or is_npc_type) and profile_uuid:
+            self._ensure_npc_profile(
+                character_id=character_id,
+                profile_uuid=profile_uuid,
+                character_data=character_data,
+                user_id=user_id,
+                user_email=user_email,
+                campaign_uuid=campaign_uuid,
+            )
+
+        return profile_uuid
+
+    def _ensure_campaign_instance(
+        self,
+        character_id: str,
+        profile_uuid: uuid.UUID,
+        campaign_uuid: uuid.UUID,
+        character_data: Dict[str, Any],
+    ) -> None:
+        """Create CharacterCampaignInstance if not exists.
+
+        Args:
+            character_id: External character ID
+            profile_uuid: Database UUID of character profile
+            campaign_uuid: Database UUID of campaign
+            character_data: Character data for instance fields
+        """
+        from gaia.models.character.character_info import CharacterInfo
+        from gaia.models.character.enums import (
+            CharacterStatus,
+            CharacterRole,
+            CharacterCapability,
+        )
+
+        # Check if instance already exists
+        try:
+            existing = self.repository.get_instance_sync(profile_uuid, campaign_uuid)
+            if existing:
+                logger.debug(
+                    f"Campaign instance already exists for character {character_id} "
+                    f"in campaign {campaign_uuid}"
+                )
+                return
+        except Exception:
+            pass
+
+        # Build CharacterInfo for instance creation
+        char_info = CharacterInfo(
+            character_id=character_id,
+            name=character_data.get("name", "Unknown"),
+            character_class=character_data.get("character_class", "adventurer"),
+            level=character_data.get("level", 1),
+            race=character_data.get("race", "human"),
+            hit_points_current=character_data.get("hit_points_current", 10),
+            hit_points_max=character_data.get("hit_points_max", 10),
+            armor_class=character_data.get("armor_class", 10),
+            status=CharacterStatus(character_data.get("status", "healthy")),
+            location=character_data.get("location", ""),
+            character_type=character_data.get("character_type", "player"),
+            character_role=CharacterRole(
+                character_data.get("character_role", CharacterRole.PLAYER.value)
+            ),
+            capabilities=CharacterCapability(
+                character_data.get("capabilities", CharacterCapability.COMBAT.value)
+            ),
+            hostile=character_data.get("hostile", False),
+            initiative_modifier=character_data.get("initiative_modifier", 0),
+            strength=character_data.get("strength", 10),
+            dexterity=character_data.get("dexterity", 10),
+            constitution=character_data.get("constitution", 10),
+            intelligence=character_data.get("intelligence", 10),
+            wisdom=character_data.get("wisdom", 10),
+            charisma=character_data.get("charisma", 10),
+        )
+
+        try:
+            self.repository.create_instance_sync(char_info, profile_uuid, campaign_uuid)
+            logger.info(
+                f"Created campaign instance for character {character_id} "
+                f"in campaign {campaign_uuid}"
+            )
+        except ValueError as e:
+            # Instance already exists (race condition)
+            logger.debug(f"Campaign instance creation skipped: {e}")
+        except Exception as e:
+            logger.warning(
+                f"Failed to create campaign instance for {character_id}: {e}"
+            )
+
+    def _ensure_npc_profile(
+        self,
+        character_id: str,
+        profile_uuid: uuid.UUID,
+        character_data: Dict[str, Any],
+        user_id: Optional[str],
+        user_email: Optional[str],
+        campaign_uuid: Optional[uuid.UUID],
+    ) -> None:
+        """Create NpcProfile record for hostile/NPC characters.
+
+        Args:
+            character_id: External character ID
+            profile_uuid: Database UUID of character profile
+            character_data: Character data dictionary
+            user_id: Optional user ID for ownership
+            user_email: Optional user email for ownership
+            campaign_uuid: Optional campaign UUID
+        """
+        from gaia.models.character.enums import CharacterRole, CharacterCapability
+        from gaia.models.npc_profile_db import NpcProfile
+        from db.src.connection import db_manager
+        from sqlalchemy import select
+
+        try:
+            db_manager.initialize()
+            with db_manager.get_sync_session() as session:
+                # Check if NPC profile already exists
+                stmt = select(NpcProfile).where(
+                    NpcProfile.external_npc_id == character_id
+                )
+                existing = session.execute(stmt).scalar_one_or_none()
+
+                if existing:
+                    # Link to character profile if not already linked
+                    if existing.character_profile_id is None:
+                        existing.character_profile_id = profile_uuid
+                        session.commit()
+                        logger.debug(
+                            f"Linked existing NPC profile {character_id} to "
+                            f"character profile {profile_uuid}"
+                        )
+                    return
+
+                # Determine role
+                role = CharacterRole.NPC_COMBATANT
+                if character_data.get("character_role"):
+                    try:
+                        role = CharacterRole(character_data["character_role"])
+                    except (ValueError, KeyError):
+                        pass
+
+                # Create new NPC profile
+                npc_profile = NpcProfile(
+                    external_npc_id=character_id,
+                    display_name=character_data.get("name", "Unknown"),
+                    role=role.value,
+                    description=character_data.get("description", ""),
+                    tags=["hostile"] if character_data.get("hostile") else [],
+                    capabilities=int(CharacterCapability.COMBAT),
+                    has_full_sheet=True,  # We have full character profile
+                    character_profile_id=profile_uuid,
+                    campaign_id=campaign_uuid,
+                    created_by_user_id=user_id or "system",
+                    created_by_email=user_email,
+                )
+                session.add(npc_profile)
+                session.commit()
+                logger.info(
+                    f"Created NPC profile for hostile character {character_id}"
+                )
+        except Exception as e:
+            logger.warning(f"Failed to create NPC profile for {character_id}: {e}")
+
+    def load_character(
+        self,
+        character_id: str,
+        user_id: Optional[str] = None,
+        user_email: Optional[str] = None,
+        campaign_uuid: Optional[uuid.UUID] = None,
+        migrate_to_db: bool = True,
+    ) -> Optional[Dict[str, Any]]:
         """Load a character from storage.
 
         In database mode, tries database first, falls back to disk.
-        In disk-only mode, loads from disk.
+        If migrate_to_db is True and a disk record exists without a DB record,
+        the character will be eagerly migrated to the database.
 
         Args:
             character_id: Character identifier
+            user_id: Optional user ID for migration ownership
+            user_email: Optional user email for migration ownership
+            campaign_uuid: Optional campaign UUID for migration campaign instance
+            migrate_to_db: Whether to migrate disk-only records to DB (default True)
 
         Returns:
             Character data dictionary or None if not found
@@ -173,15 +373,58 @@ class CharacterStorageAdapter:
         # Try database first if enabled
         if self.use_database and self.repository:
             try:
-                profile = self.repository.get_profile_by_external_id_sync(character_id)
-                if profile:
-                    return self._profile_to_dict(profile)
+                # get_profile_by_external_id_sync returns UUID, need full profile
+                profile_uuid = self.repository.get_profile_by_external_id_sync(character_id)
+                if profile_uuid:
+                    profile = self.repository.get_profile_by_uuid_sync(profile_uuid)
+                    if profile:
+                        return self._profile_to_dict(profile)
             except Exception as e:
                 logger.warning(f"Failed to load character {character_id} from database: {e}")
                 # Fall through to disk
 
         # Load from disk
-        return self.disk_storage.load_character(character_id)
+        disk_data = self.disk_storage.load_character(character_id)
+
+        # Eager migration: if found on disk but not in DB, migrate to DB
+        if disk_data and migrate_to_db and self.use_database and self.repository:
+            self._migrate_disk_to_database(
+                disk_data, character_id, user_id, user_email, campaign_uuid
+            )
+
+        return disk_data
+
+    def _migrate_disk_to_database(
+        self,
+        character_data: Dict[str, Any],
+        character_id: str,
+        user_id: Optional[str],
+        user_email: Optional[str],
+        campaign_uuid: Optional[uuid.UUID],
+    ) -> None:
+        """Migrate a disk-only character to the database.
+
+        This is called during load when a character exists on disk but not in DB.
+        Creates a new DB profile and optionally a campaign instance.
+
+        Args:
+            character_data: Character data from disk
+            character_id: Character identifier
+            user_id: Optional user ID for ownership
+            user_email: Optional user email for ownership
+            campaign_uuid: Optional campaign UUID for campaign instance
+        """
+        try:
+            profile_uuid = self._save_to_database(
+                character_data, character_id, user_id, user_email, campaign_uuid
+            )
+            if profile_uuid:
+                logger.info(
+                    f"Migrated legacy character {character_id} to database "
+                    f"(UUID: {profile_uuid})"
+                )
+        except Exception as e:
+            logger.warning(f"Failed to migrate character {character_id} to database: {e}")
 
     def _profile_to_dict(self, profile) -> Dict[str, Any]:
         """Convert a database profile to dictionary format.
@@ -244,3 +487,86 @@ class CharacterStorageAdapter:
         """
         # Delegate to disk storage
         return self.disk_storage.get_campaign_characters(campaign_id)
+
+    def load_campaign_characters(
+        self,
+        campaign_id: str,
+        campaign_path: Optional[Path] = None,
+        user_id: Optional[str] = None,
+        user_email: Optional[str] = None,
+        campaign_uuid: Optional[uuid.UUID] = None,
+    ) -> Dict[str, Dict[str, Any]]:
+        """Load all characters for a campaign.
+
+        When database mode is enabled, this will eagerly migrate any disk-only
+        characters to the database for backward compatibility with legacy campaigns.
+
+        Args:
+            campaign_id: Campaign identifier
+            campaign_path: Optional path to campaign character directory
+            user_id: Optional user ID for migration ownership
+            user_email: Optional user email for migration ownership
+            campaign_uuid: Optional campaign UUID for migration campaign instances
+
+        Returns:
+            Dictionary of character_id -> character_data
+        """
+        # Load from disk storage
+        characters = self.disk_storage.load_campaign_characters(campaign_id, campaign_path)
+
+        # Eagerly migrate disk characters to DB if database mode is enabled
+        if characters and self.use_database and self.repository:
+            for char_id, char_data in characters.items():
+                try:
+                    # Check if already in DB
+                    existing = self.repository.get_profile_by_external_id_sync(char_id)
+                    if not existing:
+                        # Migrate to DB
+                        self._migrate_disk_to_database(
+                            char_data, char_id, user_id, user_email, campaign_uuid
+                        )
+                except Exception as e:
+                    logger.warning(
+                        f"Failed to check/migrate character {char_id} during "
+                        f"campaign load: {e}"
+                    )
+
+        return characters
+
+    def persist_campaign_characters(
+        self,
+        campaign_id: str,
+        characters: Dict[str, Any],
+        campaign_path: Optional[Path] = None,
+    ) -> list:
+        """Persist all characters for a campaign.
+
+        Args:
+            campaign_id: Campaign identifier
+            characters: Dictionary of character_id -> character_data
+            campaign_path: Optional path to campaign character directory
+
+        Returns:
+            List of character IDs that were persisted
+        """
+        # Delegate to disk storage for now
+        # TODO: Add database persistence when needed
+        return self.disk_storage.persist_campaign_characters(
+            campaign_id, characters, campaign_path
+        )
+
+    def load_pregenerated_characters(self) -> list:
+        """Load pre-generated character templates.
+
+        Returns:
+            List of pre-generated character data
+        """
+        return self.disk_storage.load_pregenerated_characters()
+
+    def load_pregenerated_campaigns(self) -> list:
+        """Load pre-generated campaign templates.
+
+        Returns:
+            List of pre-generated campaign data
+        """
+        return self.disk_storage.load_pregenerated_campaigns()

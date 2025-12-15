@@ -508,10 +508,31 @@ class SimpleCampaignManager(metaclass=SingletonMeta):
             logger.error(f"❌ Error saving campaign data for {campaign_id}: {e}")
             return False
 
-    def get_character_manager(self, campaign_id: str) -> CharacterManager:
-        """Return the CharacterManager associated with this campaign."""
+    def get_character_manager(
+        self,
+        campaign_id: str,
+        campaign_uuid: Optional["uuid.UUID"] = None,
+        user_id: Optional[str] = None,
+        user_email: Optional[str] = None,
+    ) -> CharacterManager:
+        """Return the CharacterManager associated with this campaign.
+
+        Args:
+            campaign_id: Campaign identifier
+            campaign_uuid: Optional database UUID for the campaign (for DB persistence)
+            user_id: Optional user ID for ownership records
+            user_email: Optional user email for ownership records
+
+        Returns:
+            CharacterManager instance for this campaign
+        """
         if campaign_id not in self._character_managers:
-            self._character_managers[campaign_id] = CharacterManager(campaign_id)
+            self._character_managers[campaign_id] = CharacterManager(
+                campaign_id,
+                campaign_uuid=campaign_uuid,
+                user_id=user_id,
+                user_email=user_email,
+            )
         return self._character_managers[campaign_id]
     
     def load_campaign_history(self, campaign_id: str, allow_empty: bool = True) -> List[Dict[str, Any]]:

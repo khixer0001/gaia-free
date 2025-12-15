@@ -15,6 +15,7 @@ import PromptManager from './components/admin/PromptManager.jsx';
 import SceneInspector from './components/admin/SceneInspector.jsx';
 import UserManagement from './components/admin/UserManagement.jsx';
 import CampaignInspector from './components/admin/CampaignInspector.jsx';
+import CharacterInspector from './components/admin/CharacterInspector.jsx';
 import AdminIndex from './components/admin/AdminIndex.jsx';
 import { AudioDebugPage } from './components/debug/AudioDebugPage.jsx';
 import { AudioStreamProvider } from './context/audioStreamContext.jsx';
@@ -278,6 +279,7 @@ const AppWithAuth0 = () => {
             <Route path="/admin/scenes" element={<SceneInspector />} />
             <Route path="/admin/users" element={<UserManagement />} />
             <Route path="/admin/campaigns" element={<CampaignInspector />} />
+            <Route path="/admin/characters" element={<CharacterInspector />} />
 
             {/* Debug routes */}
             <Route path="/admin/debug-audio" element={
@@ -406,6 +408,14 @@ const AppWithAuth0 = () => {
               element={
                 <ProtectedRoute>
                   <CampaignInspector />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/characters"
+              element={
+                <ProtectedRoute>
+                  <CharacterInspector />
                 </ProtectedRoute>
               }
             />
