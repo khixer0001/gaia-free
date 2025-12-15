@@ -15,7 +15,6 @@ import PromptManager from './components/admin/PromptManager.jsx';
 import SceneInspector from './components/admin/SceneInspector.jsx';
 import UserManagement from './components/admin/UserManagement.jsx';
 import CampaignInspector from './components/admin/CampaignInspector.jsx';
-import CharacterInspector from './components/admin/CharacterInspector.jsx';
 import AdminIndex from './components/admin/AdminIndex.jsx';
 import { AudioDebugPage } from './components/debug/AudioDebugPage.jsx';
 import { AudioStreamProvider } from './context/audioStreamContext.jsx';
@@ -242,23 +241,17 @@ const AppWithAuth0 = () => {
   // Check if Auth0 is configured
   const auth0Configured = import.meta.env.VITE_AUTH0_DOMAIN && import.meta.env.VITE_AUTH0_CLIENT_ID;
 
-  // Check if dev bypass auth is enabled (allows testing without auth in dev)
-  const devBypassAuth = import.meta.env.DEV && import.meta.env.VITE_DEV_BYPASS_AUTH === 'true';
-
-  // Use Auth0 if configured OR if explicitly required, UNLESS dev bypass is enabled
-  const requireAuth = !devBypassAuth && (isProduction || import.meta.env.VITE_REQUIRE_AUTH === 'true' || auth0Configured);
+  // Use Auth0 if configured OR if explicitly required
+  // NEW: Auto-enable Auth0 in dev if credentials are configured
+  const requireAuth = isProduction || import.meta.env.VITE_REQUIRE_AUTH === 'true' || auth0Configured;
 
   // Log the authentication mode (only once on mount, at info level)
   React.useEffect(() => {
-    if (devBypassAuth) {
-      authLog.info('Authentication mode: BYPASSED (VITE_DEV_BYPASS_AUTH=true)');
-    } else {
-      authLog.info(`Authentication mode: ${requireAuth && auth0Configured ? 'ENABLED' : 'DISABLED (Dev/Local)'}`);
-    }
+    authLog.info(`Authentication mode: ${requireAuth && auth0Configured ? 'ENABLED' : 'DISABLED (Dev/Local)'}`);
   }, []);
 
-  // If dev bypass auth is enabled OR Auth0 is not configured, render with a dev auth provider
-  if (devBypassAuth || !auth0Configured) {
+  // If Auth0 is not configured, render with a dev auth provider
+  if (!auth0Configured) {
     if (requireAuth) {
       authLog.warn('Authentication required but Auth0 not configured. Running in bypass mode.');
     }
@@ -279,7 +272,6 @@ const AppWithAuth0 = () => {
             <Route path="/admin/scenes" element={<SceneInspector />} />
             <Route path="/admin/users" element={<UserManagement />} />
             <Route path="/admin/campaigns" element={<CampaignInspector />} />
-            <Route path="/admin/characters" element={<CharacterInspector />} />
 
             {/* Debug routes */}
             <Route path="/admin/debug-audio" element={
@@ -408,14 +400,6 @@ const AppWithAuth0 = () => {
               element={
                 <ProtectedRoute>
                   <CampaignInspector />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/admin/characters"
-              element={
-                <ProtectedRoute>
-                  <CharacterInspector />
                 </ProtectedRoute>
               }
             />

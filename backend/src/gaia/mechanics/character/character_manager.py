@@ -4,13 +4,12 @@ from typing import Dict, Any, List, Optional, Tuple
 from datetime import datetime
 import logging
 import json
-import uuid
 
 from gaia.models.character import CharacterInfo, CharacterProfile
 from gaia.models.character.enums import CharacterRole
 from gaia.models.character.npc_profile import NpcProfile
 from gaia.mechanics.character.character_translator import CharacterTranslator
-from gaia.mechanics.character.character_storage_adapter import CharacterStorageAdapter
+from gaia.mechanics.character.character_storage import CharacterStorage
 from gaia.mechanics.character.character_updater import CharacterUpdater
 from gaia.mechanics.character.profile_manager import ProfileManager
 from gaia.mechanics.character.voice_pool import VoicePool
@@ -36,30 +35,18 @@ class CharacterManager:
     - VoicePool: Manages voice assignments
     """
     
-    def __init__(
-        self,
-        campaign_id: str,
-        campaign_uuid: Optional[uuid.UUID] = None,
-        user_id: Optional[str] = None,
-        user_email: Optional[str] = None,
-    ):
+    def __init__(self, campaign_id: str):
         """Initialize the character manager for a specific campaign.
-
+        
         Args:
             campaign_id: The ID of the campaign this manager is associated with
-            campaign_uuid: Optional database UUID for the campaign (for DB persistence)
-            user_id: Optional user ID for ownership records
-            user_email: Optional user email for ownership records
         """
         self.campaign_id = campaign_id
-        self.campaign_uuid = campaign_uuid
-        self.user_id = user_id
-        self.user_email = user_email
         self.characters: Dict[str, CharacterInfo] = {}  # character_id -> CharacterInfo
-
+        
         # Initialize subsystems
         self.translator = CharacterTranslator()
-        self.storage = CharacterStorageAdapter()
+        self.storage = CharacterStorage()
         self.updater = CharacterUpdater()
         self.profile_manager = ProfileManager()
         self.voice_pool = VoicePool()
@@ -78,22 +65,15 @@ class CharacterManager:
         self._load_characters()
     
     def _load_characters(self):
-        """Load existing characters from storage for this campaign.
-
-        When database mode is enabled, this will also eagerly migrate any
-        disk-only characters to the database for backward compatibility.
-        """
+        """Load existing characters from storage for this campaign."""
         try:
             # Get campaign-specific character path
             characters_path = self.path_resolver.get_characters_path()
 
-            # Load characters using storage module (with migration context)
+            # Load characters using storage module
             characters_dict = self.storage.load_campaign_characters(
                 self.campaign_id,
-                campaign_path=characters_path,
-                user_id=self.user_id,
-                user_email=self.user_email,
-                campaign_uuid=self.campaign_uuid,
+                campaign_path=characters_path
             )
 
             # Convert loaded data to CharacterInfo objects
@@ -120,14 +100,9 @@ class CharacterManager:
         # Use translator to create CharacterInfo
         character_info = self.translator.simple_to_character_info(simple_char, slot_id)
         
-        # Save character to persistent storage (with DB context if available)
+        # Save character to persistent storage
         char_dict = self.converter.to_dict(character_info)
-        stored_id = self.storage.save_character(
-            char_dict,
-            user_id=self.user_id,
-            user_email=self.user_email,
-            campaign_uuid=self.campaign_uuid,
-        )
+        stored_id = self.storage.save_character(char_dict)
         character_info.character_id = stored_id
         
         # Link character to campaign

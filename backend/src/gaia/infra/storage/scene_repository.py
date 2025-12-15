@@ -19,7 +19,6 @@ from db.src.connection import db_manager
 from gaia.models.scene_info import SceneInfo
 from gaia.models.scene_db import Scene
 from gaia.models.scene_entity_db import SceneEntity
-from gaia.models.character_db import CharacterProfile
 
 logger = logging.getLogger(__name__)
 
@@ -65,22 +64,8 @@ class SceneRepository:
 
                 # Create SceneEntity records for all participants
                 for participant in scene_info.participants:
-                    # Look up character_db_id for character-type entities
-                    character_db_id = None
-                    if participant.character_id:
-                        try:
-                            stmt = select(CharacterProfile.character_id).where(
-                                CharacterProfile.external_character_id == participant.character_id
-                            )
-                            result = await session.execute(stmt)
-                            character_db_id = result.scalar_one_or_none()
-                        except Exception as e:
-                            logger.debug(
-                                f"Could not look up character_db_id for {participant.character_id}: {e}"
-                            )
-
                     entity = SceneEntity.from_scene_participant(
-                        scene_info.scene_id, participant, character_db_id=character_db_id
+                        scene_info.scene_id, participant
                     )
                     scene.entities.append(entity)
 
@@ -412,22 +397,8 @@ class SceneRepository:
 
                 # Create SceneEntity records for all participants
                 for participant in scene_info.participants:
-                    # Look up character_db_id for character-type entities
-                    character_db_id = None
-                    if participant.character_id:
-                        try:
-                            stmt = select(CharacterProfile.character_id).where(
-                                CharacterProfile.external_character_id == participant.character_id
-                            )
-                            result = session.execute(stmt)
-                            character_db_id = result.scalar_one_or_none()
-                        except Exception as e:
-                            logger.debug(
-                                f"Could not look up character_db_id for {participant.character_id}: {e}"
-                            )
-
                     entity = SceneEntity.from_scene_participant(
-                        scene_info.scene_id, participant, character_db_id=character_db_id
+                        scene_info.scene_id, participant
                     )
                     scene.entities.append(entity)
 

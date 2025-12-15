@@ -2,7 +2,7 @@
 
 from typing import Optional, TYPE_CHECKING
 
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr
 
 if TYPE_CHECKING:
     from auth.src.models import User
@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 
 class UserResponse(BaseModel):
     user_id: str
-    email: str  # Use str instead of EmailStr to allow .local domains in dev
+    email: EmailStr
     username: Optional[str]
     display_name: Optional[str]
     avatar_url: Optional[str]

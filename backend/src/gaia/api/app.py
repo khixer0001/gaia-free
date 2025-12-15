@@ -2397,7 +2397,7 @@ async def serve_session_media(
 async def share_session(
     payload: SessionShareRequest,
     request: Request,
-    current_user = Depends(require_auth_if_available()),
+    current_user: ActiveUser,
 ):
     if not current_user:
         raise HTTPException(status_code=401, detail="Authentication required")
@@ -2483,7 +2483,7 @@ async def share_session(
 async def join_session(
     payload: SessionJoinRequest,
     request: Request,
-    current_user = Depends(require_auth_if_available()),
+    current_user: ActiveUser,
 ):
     if not current_user:
         raise HTTPException(status_code=401, detail="Authentication required")

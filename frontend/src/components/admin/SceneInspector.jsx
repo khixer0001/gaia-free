@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../contexts/Auth0Context';
 
 const SceneInspector = () => {
@@ -14,42 +14,27 @@ const SceneInspector = () => {
   const [campaignNames, setCampaignNames] = useState({}); // Map of campaign_id to display name
   const [analysisContext, setAnalysisContext] = useState(null);
   const [loadingContext, setLoadingContext] = useState(false);
-  const [orphanedCount, setOrphanedCount] = useState(0);
-  const [deletingOrphaned, setDeletingOrphaned] = useState(false);
   const { getAccessTokenSilently } = useAuth();
 
-  // Helper to build headers - handles auth bypass mode where token may be null
-  const getAuthHeaders = useCallback(async () => {
-    try {
-      const token = await getAccessTokenSilently();
-      if (token) {
-        return { 'Authorization': `Bearer ${token}` };
-      }
-    } catch (e) {
-      // In bypass mode, getAccessTokenSilently may throw or return null
-      console.debug('Auth token not available (bypass mode?):', e?.message);
-    }
-    return {};
-  }, [getAccessTokenSilently]);
-
-  // Fetch campaign UUID to name mappings from filesystem campaigns
+  // Fetch campaign names from /api/campaigns/simple
   const fetchCampaignNames = async () => {
     try {
-      const headers = await getAuthHeaders();
-      const response = await fetch('/api/admin/scenes/campaign-mappings', { headers });
-      if (!response.ok) throw new Error('Failed to fetch campaign mappings');
+      const token = await getAccessTokenSilently();
+      const response = await fetch('/api/campaigns/simple', {
+        headers: { 'Authorization': `Bearer ${token}` },
+      });
+      if (!response.ok) throw new Error('Failed to fetch campaigns');
       const data = await response.json();
-      // Create mapping of campaign_uuid to display name
+      // Create mapping of campaign_id to display name
       const nameMap = {};
-      (data || []).forEach(mapping => {
-        // campaign_uuid is the UUID used by scenes, name is the display name
-        const uuid = mapping.campaign_uuid;
-        const displayName = mapping.name || mapping.campaign_id || uuid;
-        if (uuid) nameMap[uuid] = displayName;
+      (data.campaigns || []).forEach(campaign => {
+        const id = campaign.id || campaign.session_id;
+        const name = campaign.name || id;
+        if (id) nameMap[id] = name;
       });
       setCampaignNames(nameMap);
     } catch (err) {
-      console.error('Error fetching campaign mappings:', err);
+      console.error('Error fetching campaign names:', err);
     }
   };
 
@@ -65,8 +50,10 @@ const SceneInspector = () => {
   // Fetch scene statistics
   const fetchStats = async () => {
     try {
-      const headers = await getAuthHeaders();
-      const response = await fetch('/api/admin/scenes/stats', { headers });
+      const token = await getAccessTokenSilently();
+      const response = await fetch('/api/admin/scenes/stats', {
+        headers: { 'Authorization': `Bearer ${token}` },
+      });
       if (!response.ok) throw new Error('Failed to fetch stats');
       const data = await response.json();
       setStats(data);
@@ -79,12 +66,14 @@ const SceneInspector = () => {
   const fetchScenes = async () => {
     try {
       setLoading(true);
-      const headers = await getAuthHeaders();
+      const token = await getAccessTokenSilently();
       let url = `/api/admin/scenes?include_deleted=${includeDeleted}&limit=100`;
       if (selectedCampaign) {
         url += `&campaign_id=${selectedCampaign}`;
       }
-      const response = await fetch(url, { headers });
+      const response = await fetch(url, {
+        headers: { 'Authorization': `Bearer ${token}` },
+      });
       if (!response.ok) throw new Error('Failed to fetch scenes');
       const data = await response.json();
       setScenes(data);
@@ -104,8 +93,10 @@ const SceneInspector = () => {
     try {
       setLoading(true);
       setAnalysisContext(null); // Clear previous analysis context when switching scenes
-      const headers = await getAuthHeaders();
-      const response = await fetch(`/api/admin/scenes/${sceneId}`, { headers });
+      const token = await getAccessTokenSilently();
+      const response = await fetch(`/api/admin/scenes/${sceneId}`, {
+        headers: { 'Authorization': `Bearer ${token}` },
+      });
       if (!response.ok) throw new Error('Failed to fetch scene details');
       const data = await response.json();
       setSelectedScene(data);
@@ -121,10 +112,10 @@ const SceneInspector = () => {
     if (!confirm('Are you sure you want to soft delete this scene?')) return;
     try {
       setLoading(true);
-      const headers = await getAuthHeaders();
+      const token = await getAccessTokenSilently();
       const response = await fetch(`/api/admin/scenes/${sceneId}`, {
         method: 'DELETE',
-        headers,
+        headers: { 'Authorization': `Bearer ${token}` },
       });
       if (!response.ok) throw new Error('Failed to delete scene');
       await fetchScenes();
@@ -143,10 +134,10 @@ const SceneInspector = () => {
   const restoreScene = async (sceneId) => {
     try {
       setLoading(true);
-      const headers = await getAuthHeaders();
+      const token = await getAccessTokenSilently();
       const response = await fetch(`/api/admin/scenes/${sceneId}/restore`, {
         method: 'POST',
-        headers,
+        headers: { 'Authorization': `Bearer ${token}` },
       });
       if (!response.ok) throw new Error('Failed to restore scene');
       await fetchScenes();
@@ -161,35 +152,15 @@ const SceneInspector = () => {
     }
   };
 
-  // Delete orphaned scenes (scenes from campaigns that no longer exist)
-  const deleteOrphanedScenes = async () => {
-    if (!confirm(`Are you sure you want to permanently delete ${orphanedCount} orphaned scenes? This cannot be undone.`)) return;
-    try {
-      setDeletingOrphaned(true);
-      const headers = await getAuthHeaders();
-      const response = await fetch('/api/admin/scenes/orphaned', {
-        method: 'DELETE',
-        headers,
-      });
-      if (!response.ok) throw new Error('Failed to delete orphaned scenes');
-      const result = await response.json();
-      alert(`Successfully deleted ${result.deleted_count} orphaned scenes.`);
-      await fetchScenes();
-      await fetchStats();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setDeletingOrphaned(false);
-    }
-  };
-
   // Fetch analysis context for a campaign
   const fetchAnalysisContext = async (campaignId) => {
     if (!campaignId) return;
     try {
       setLoadingContext(true);
-      const headers = await getAuthHeaders();
-      const response = await fetch(`/api/internal/campaign/${campaignId}/context?num_scenes=5&include_summary=false`, { headers });
+      const token = await getAccessTokenSilently();
+      const response = await fetch(`/api/internal/campaign/${campaignId}/context?num_scenes=5&include_summary=false`, {
+        headers: { 'Authorization': `Bearer ${token}` },
+      });
       if (!response.ok) throw new Error('Failed to fetch analysis context');
       const data = await response.json();
       setAnalysisContext(data);
@@ -212,37 +183,17 @@ const SceneInspector = () => {
     fetchScenes();
   }, [includeDeleted, selectedCampaign]);
 
-  // Filter scenes by search query and exclude orphaned scenes (scenes from deleted campaigns)
+  // Filter scenes by search query
   const filteredScenes = useMemo(() => {
-    // First filter out orphaned scenes (campaigns not in campaignNames)
-    const validScenes = scenes.filter(scene => {
-      // If campaignNames is empty, we're still loading - show all scenes
-      if (Object.keys(campaignNames).length === 0) return true;
-      // Only show scenes whose campaign exists in the filesystem
-      return campaignNames[scene.campaign_id] !== undefined;
-    });
-
-    // Count orphaned scenes for display
-    const orphaned = scenes.length - validScenes.length;
-    if (orphaned !== orphanedCount) {
-      setOrphanedCount(orphaned);
-    }
-
-    if (!searchQuery.trim()) return validScenes;
+    if (!searchQuery.trim()) return scenes;
     const query = searchQuery.toLowerCase();
-    return validScenes.filter(scene =>
+    return scenes.filter(scene =>
       scene.scene_id.toLowerCase().includes(query) ||
       scene.title.toLowerCase().includes(query) ||
       scene.scene_type.toLowerCase().includes(query) ||
       (scene.location_id && scene.location_id.toLowerCase().includes(query))
     );
-  }, [scenes, searchQuery, campaignNames, orphanedCount]);
-
-  // Filter campaigns to exclude orphaned ones
-  const validCampaigns = useMemo(() => {
-    if (Object.keys(campaignNames).length === 0) return campaigns;
-    return campaigns.filter(c => campaignNames[c] !== undefined);
-  }, [campaigns, campaignNames]);
+  }, [scenes, searchQuery]);
 
   // Group scenes by campaign
   const groupedScenes = useMemo(() => {
@@ -341,7 +292,7 @@ const SceneInspector = () => {
                 className="bg-white border border-gray-300 rounded-md px-2 py-1 text-xs text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
                 <option value="">All Campaigns</option>
-                {validCampaigns.map(c => (
+                {campaigns.map(c => (
                   <option key={c} value={c}>{getCampaignDisplayName(c)}</option>
                 ))}
               </select>
@@ -839,25 +790,6 @@ const SceneInspector = () => {
                   ))}
                 </div>
               </div>
-
-              {/* Orphaned Scenes Cleanup */}
-              {orphanedCount > 0 && (
-                <div className="pt-4 border-t border-gray-200">
-                  <h4 className="font-medium text-gray-700 mb-2">Cleanup</h4>
-                  <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
-                    <p className="text-xs text-amber-800 mb-2">
-                      <strong>{orphanedCount}</strong> orphaned scenes from deleted campaigns are hidden.
-                    </p>
-                    <button
-                      onClick={deleteOrphanedScenes}
-                      disabled={deletingOrphaned}
-                      className="w-full px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-medium rounded-md transition-colors disabled:opacity-50"
-                    >
-                      {deletingOrphaned ? 'Deleting...' : 'Delete Orphaned Scenes'}
-                    </button>
-                  </div>
-                </div>
-              )}
             </div>
           ) : (
             <div className="p-4 text-gray-500 text-sm">Loading stats...</div>

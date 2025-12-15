@@ -1,7 +1,6 @@
 """Campaign management service for Gaia API."""
 
 import asyncio
-import os
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, ValidationError
 from fastapi import HTTPException
@@ -571,22 +570,8 @@ class CampaignService:
                 except Exception as broadcast_error:
                     logger.error(f"Failed to broadcast initialization error: {broadcast_error}")
 
-    async def initialize_campaign(
-        self,
-        request: CampaignInitializeRequest,
-        user_id: Optional[str] = None,
-        user_email: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """Initialize a campaign with full context and send the opening prompt.
-
-        Args:
-            request: Campaign initialization request
-            user_id: Optional user ID for character ownership
-            user_email: Optional user email for character ownership
-
-        Returns:
-            Campaign initialization response
-        """
+    async def initialize_campaign(self, request: CampaignInitializeRequest) -> Dict[str, Any]:
+        """Initialize a campaign with full context and send the opening prompt."""
         logger.info(f"🎮 Initializing campaign: {request.campaign_id}")
         logger.info(f"   Pre-gen campaign: {request.use_pregenerated_campaign}")
         
@@ -653,31 +638,9 @@ class CampaignService:
                 game_style=self._parse_game_style(campaign_info.get('game_style', 'balanced')),
                 game_theme=GameTheme.FANTASY
             )
-
-        # Get/create campaign in database for character DB associations
-        environment = os.getenv("ENVIRONMENT_NAME", "development")
-        campaign_uuid = None
-        try:
-            db_campaign = campaign_repository.get_or_create_campaign_sync(
-                external_campaign_id=request.campaign_id,
-                environment=environment,
-                name=campaign_info.get('title', 'Adventure'),
-                description=campaign_info.get('description', ''),
-                owner_id=user_id,
-            )
-            campaign_uuid = db_campaign.campaign_id
-            logger.info(f"📦 Campaign DB record: {request.campaign_id} -> {campaign_uuid}")
-        except Exception as e:
-            logger.warning(f"Failed to get/create campaign DB record: {e}")
-            # Continue without DB campaign - character storage will use disk-only mode
-
-        # Get CharacterManager for this campaign (with DB context)
-        character_manager = self.campaign_manager.get_character_manager(
-            request.campaign_id,
-            campaign_uuid=campaign_uuid,
-            user_id=user_id,
-            user_email=user_email,
-        )
+        
+        # Get CharacterManager for this campaign
+        character_manager = self.campaign_manager.get_character_manager(request.campaign_id)
         created_characters = character_manager.create_characters_from_slots(characters)
 
         # Persist characters to campaign data structure
@@ -849,12 +812,8 @@ class CampaignService:
             # Create arena characters using dedicated arena setup module
             arena_characters, arena_npcs = create_arena_characters()
 
-            # Get CharacterManager for this campaign with DB context
-            character_manager = self.campaign_manager.get_character_manager(
-                campaign_id,
-                campaign_uuid=campaign_uuid,
-                user_id=user_id,
-            )
+            # Get CharacterManager for this campaign
+            character_manager = self.campaign_manager.get_character_manager(campaign_id)
 
             # Create all combatants (PCs and NPCs) in one call
             # The method auto-detects NPCs based on the 'hostile' flag

@@ -49,14 +49,6 @@ class SceneEntity(BaseModel):
         index=True,
     )
 
-    # Optional FK to character_profiles for character-type entities
-    character_db_id: Mapped[Optional[uuid.UUID]] = mapped_column(
-        PG_UUID(as_uuid=True),
-        ForeignKey("game.character_profiles.character_id", ondelete="SET NULL"),
-        nullable=True,
-        index=True,
-    )
-
     # Entity identification
     entity_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     entity_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
@@ -81,10 +73,7 @@ class SceneEntity(BaseModel):
 
     @classmethod
     def from_scene_participant(
-        cls,
-        scene_id: str,
-        participant: SceneParticipant,
-        character_db_id: Optional[uuid.UUID] = None,
+        cls, scene_id: str, participant: SceneParticipant
     ) -> "SceneEntity":
         """Create SceneEntity from SceneParticipant.
 
@@ -94,7 +83,6 @@ class SceneEntity(BaseModel):
         Args:
             scene_id: Scene this entity belongs to
             participant: SceneParticipant to convert
-            character_db_id: Optional database UUID for the character profile
 
         Returns:
             SceneEntity model instance
@@ -118,7 +106,6 @@ class SceneEntity(BaseModel):
             left_at=participant.left_at,
             role=participant.role.value,
             entity_metadata=entity_metadata,
-            character_db_id=character_db_id,
         )
 
     def mark_departed(self, timestamp: Optional[datetime] = None) -> None:
