@@ -330,6 +330,7 @@ cloud-sql-proxy*
 
 # SOPS age key (copied during build)
 secrets/age-key.txt
+age-key.txt
 # But allow secrets README and example
 !secrets/README.md
 !secrets/secrets.env.example
