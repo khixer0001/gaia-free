@@ -241,17 +241,23 @@ const AppWithAuth0 = () => {
   // Check if Auth0 is configured
   const auth0Configured = import.meta.env.VITE_AUTH0_DOMAIN && import.meta.env.VITE_AUTH0_CLIENT_ID;
 
-  // Use Auth0 if configured OR if explicitly required
-  // NEW: Auto-enable Auth0 in dev if credentials are configured
-  const requireAuth = isProduction || import.meta.env.VITE_REQUIRE_AUTH === 'true' || auth0Configured;
+  // Check if dev bypass auth is enabled (allows testing without auth in dev)
+  const devBypassAuth = import.meta.env.DEV && import.meta.env.VITE_DEV_BYPASS_AUTH === 'true';
+
+  // Use Auth0 if configured OR if explicitly required, UNLESS dev bypass is enabled
+  const requireAuth = !devBypassAuth && (isProduction || import.meta.env.VITE_REQUIRE_AUTH === 'true' || auth0Configured);
 
   // Log the authentication mode (only once on mount, at info level)
   React.useEffect(() => {
-    authLog.info(`Authentication mode: ${requireAuth && auth0Configured ? 'ENABLED' : 'DISABLED (Dev/Local)'}`);
+    if (devBypassAuth) {
+      authLog.info('Authentication mode: BYPASSED (VITE_DEV_BYPASS_AUTH=true)');
+    } else {
+      authLog.info(`Authentication mode: ${requireAuth && auth0Configured ? 'ENABLED' : 'DISABLED (Dev/Local)'}`);
+    }
   }, []);
 
-  // If Auth0 is not configured, render with a dev auth provider
-  if (!auth0Configured) {
+  // If dev bypass auth is enabled OR Auth0 is not configured, render with a dev auth provider
+  if (devBypassAuth || !auth0Configured) {
     if (requireAuth) {
       authLog.warn('Authentication required but Auth0 not configured. Running in bypass mode.');
     }

@@ -21,7 +21,8 @@ services:
       - VITE_ENVIRONMENT=development
       - VITE_AUTH0_REDIRECT_URI=http://localhost:3000/callback
       - VITE_AUTH0_LOGOUT_URL=http://localhost:3000/
-      - VITE_AUTO_TTS_ENABLED=${AUTO_TTS_ENABLED:-false}
+      - VITE_AUTO_TTS_ENABLED=${AUTO_TTS_ENABLED:-false}    
+
       # Port configuration for multi-instance
       - FRONTEND_PORT=${FRONTEND_PORT:-3000}
       - BACKEND_PORT=${BACKEND_PORT:-8000}

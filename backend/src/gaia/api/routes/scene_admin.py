@@ -194,6 +194,114 @@ async def list_scenes_by_campaign(
     )
 
 
+class CampaignMapping(BaseModel):
+    """Mapping of campaign UUID to display info."""
+    campaign_uuid: str
+    campaign_id: str  # External ID like "campaign_213"
+    name: Optional[str]
+
+
+@router.get("/campaign-mappings", response_model=List[CampaignMapping])
+async def get_campaign_mappings() -> List[CampaignMapping]:
+    """Get mappings of campaign UUIDs to names for scenes.
+
+    Scans all filesystem campaigns and returns their internal UUIDs
+    (stored in custom_data.campaign_uuid) with their display names.
+    This allows the frontend to show campaign names instead of UUIDs.
+    """
+    from gaia.mechanics.campaign.simple_campaign_manager import SimpleCampaignManager
+
+    mappings = []
+    campaign_manager = SimpleCampaignManager()
+
+    # Iterate over all session directories
+    for session_id, campaign_dir, is_legacy in campaign_manager.storage.iter_session_dirs():
+        try:
+            # Load campaign data to get the UUID
+            campaign_data = campaign_manager.load_campaign(session_id)
+            if not campaign_data:
+                continue
+
+            # Get the campaign UUID from custom_data
+            campaign_uuid = None
+            if hasattr(campaign_data, 'custom_data') and campaign_data.custom_data:
+                campaign_uuid = campaign_data.custom_data.get("campaign_uuid")
+
+            if not campaign_uuid:
+                continue
+
+            # Get display name from campaign data
+            name = getattr(campaign_data, 'name', None) or session_id
+
+            mappings.append(CampaignMapping(
+                campaign_uuid=campaign_uuid,
+                campaign_id=session_id,
+                name=name,
+            ))
+        except Exception:
+            # Skip campaigns that can't be loaded
+            continue
+
+    return mappings
+
+
+class OrphanedDeleteResult(BaseModel):
+    """Result of deleting orphaned scenes."""
+    deleted_count: int
+    campaign_uuids_deleted: List[str]
+
+
+@router.delete("/orphaned", response_model=OrphanedDeleteResult)
+async def delete_orphaned_scenes(db=Depends(get_async_db)) -> OrphanedDeleteResult:
+    """Delete all scenes that belong to campaigns that no longer exist in the filesystem.
+
+    This permanently removes scenes whose campaign_id (UUID) doesn't match any
+    existing campaign's campaign_uuid in custom_data.
+    """
+    from gaia.mechanics.campaign.simple_campaign_manager import SimpleCampaignManager
+
+    # Get all valid campaign UUIDs from filesystem
+    valid_uuids = set()
+    campaign_manager = SimpleCampaignManager()
+
+    for session_id, campaign_dir, is_legacy in campaign_manager.storage.iter_session_dirs():
+        try:
+            campaign_data = campaign_manager.load_campaign(session_id)
+            if not campaign_data:
+                continue
+            if hasattr(campaign_data, 'custom_data') and campaign_data.custom_data:
+                campaign_uuid = campaign_data.custom_data.get("campaign_uuid")
+                if campaign_uuid:
+                    valid_uuids.add(campaign_uuid)
+        except Exception:
+            continue
+
+    # Find all scenes with campaign_ids not in valid_uuids
+    all_scenes_result = await db.execute(select(Scene))
+    all_scenes = all_scenes_result.scalars().all()
+
+    orphaned_scenes = []
+    orphaned_uuids = set()
+    for scene in all_scenes:
+        campaign_uuid = str(scene.campaign_id)
+        if campaign_uuid not in valid_uuids:
+            orphaned_scenes.append(scene)
+            orphaned_uuids.add(campaign_uuid)
+
+    # Delete orphaned scenes
+    deleted_count = 0
+    for scene in orphaned_scenes:
+        await db.delete(scene)
+        deleted_count += 1
+
+    await db.commit()
+
+    return OrphanedDeleteResult(
+        deleted_count=deleted_count,
+        campaign_uuids_deleted=list(orphaned_uuids),
+    )
+
+
 @router.get("/{scene_id}", response_model=SceneDetail)
 async def get_scene(
     scene_id: str,

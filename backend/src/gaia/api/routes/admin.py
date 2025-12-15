@@ -2,9 +2,11 @@
 Admin endpoints for managing registered users (allowlist) and campaign inspection.
 
 Access control: restricted to users with is_admin=True in the database.
+When DISABLE_AUTH=true, admin endpoints are accessible without authentication.
 """
 
-from typing import List, Optional
+import os
+from typing import List, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -33,17 +35,26 @@ from gaia.api.schemas.admin import (
 )
 
 
-security = HTTPBearer(auto_error=True)
+# Use auto_error=False so we can handle missing credentials when DISABLE_AUTH=true
+security = HTTPBearer(auto_error=False)
 
 
 async def require_super_admin(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     db: AsyncSession = Depends(get_async_db),
-) -> User:
+) -> Union[User, None]:
     """Verify Auth0 token and require is_admin=True in database.
 
+    When DISABLE_AUTH=true, returns None to allow access without authentication.
     Returns the User object on success.
     """
+    # Check if auth is disabled for development/testing
+    if os.environ.get("DISABLE_AUTH", "").lower() == "true":
+        return None
+
+    if not credentials:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+
     token = credentials.credentials if credentials else None
     verifier = get_auth0_verifier()
     if not verifier:
