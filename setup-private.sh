@@ -183,28 +183,18 @@ create_config_symlinks() {
     done
 }
 
-# Copy secrets files (not symlink - Docker needs real files)
-copy_secrets_files() {
-    log_info "Copying secrets files..."
+# Verify secrets files exist (no longer copied from gaia-private)
+# gaia-free's secrets/.secrets.env is the source of truth
+verify_secrets_files() {
+    log_info "Verifying secrets files..."
 
-    local secrets_source="$PRIVATE_CLONE_DIR/_secrets"
-    local secrets_target="$ROOT_DIR/secrets"
+    local secrets_target="$ROOT_DIR/secrets/.secrets.env"
 
-    if [ ! -d "$secrets_source" ]; then
-        log_warn "  No _secrets directory in gaia-private - skipping secrets"
-        return
-    fi
-
-    if [ -f "$secrets_source/.secrets.env" ]; then
-        local target="$secrets_target/.secrets.env"
-
-        # Remove symlink if exists (from old setup)
-        [ -L "$target" ] && rm "$target"
-
-        cp "$secrets_source/.secrets.env" "$target"
-        # Preserve restrictive permissions for secrets
-        chmod 600 "$target"
-        log_info "  Copied: secrets/.secrets.env"
+    if [ -f "$secrets_target" ]; then
+        log_info "  ✓ secrets/.secrets.env exists"
+    else
+        log_warn "  ✗ secrets/.secrets.env not found"
+        log_warn "    You may need to obtain this file from another team member"
     fi
 }
 
@@ -398,7 +388,7 @@ main() {
     create_private_symlink
     create_private_scripts_symlink
     create_config_symlinks
-    copy_secrets_files
+    verify_secrets_files
     create_infra_symlink
     copy_settings_files
     create_campaign_storage_symlink
